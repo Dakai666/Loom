@@ -379,7 +379,7 @@ threshold       = 0.1    # overrides [memory.governance].semantic_decay_threshol
 # "knowledge.milestone" = 365
 
 # ─────────────────────────────────────────────
-# Attention list (#635, docs/designs/58) — the agent's own say over its memory
+# Attention list (#635, doc/08-Memory-概述.md) — the agent's own say over its memory
 # ─────────────────────────────────────────────
 # Adds the memory_attend tool: a whole-replace list of at most 5 facts the
 # agent prepares for itself (or shelves), plus keep / let_go to move facts in
@@ -391,7 +391,7 @@ threshold       = 0.1    # overrides [memory.governance].semantic_decay_threshol
 enabled = false
 
 # ─────────────────────────────────────────────
-# Distill dream (#613 E, docs/designs/57) — twice-daily topic distillation
+# Distill dream (#613 E, doc/08-Memory-概述.md) — twice-daily topic distillation
 # ─────────────────────────────────────────────
 # Replaces the 12 h themed dream (#376, retired: it only ever added memory;
 # a leftover [memory.dream] section is ignored with a warning). Each pass picks

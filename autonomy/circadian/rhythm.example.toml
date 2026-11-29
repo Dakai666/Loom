@@ -43,8 +43,8 @@
 #     Declared precondition checks must be fully mounted before granting.
 #     External skills gain no permissions. Loading a
 #     skill in a skill-bound slot never expands its narrowed ceiling.
-#   - See docs/open-slots.md for the open-slot contract and migration.
-#   - See docs/708-s2-skill-migration.md for guarded skill snippets, exact
+#   - See doc/59-節律與房間.md for the open-slot contract and migration.
+#   - See doc/58-授權模式與技能邊界.md for guarded skill snippets, exact
 #     replacement steps, buy limits and retained checks.py.
 #   - ``model_tier`` picks the LLM tier this phase runs on (an int key of
 #     ``[cognition.tiers]`` in loom.toml). Every phase chime sets the tier for

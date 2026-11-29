@@ -19,7 +19,7 @@ from tests.test_permission_mode_704 import _env, _decisions
 from tests.test_single_decision_704_s3 import _call
 from tests.test_memory_documents import db  # noqa: F401
 
-PACKAGE = Path(__file__).resolve().parents[1] / "docs/examples/708-s2b"
+PACKAGE = Path(__file__).resolve().parent / "fixtures/708-s2b"
 COMMANDS = {
     "skill_weekly_review": "loom skill weekly",
     "monthly_big_dream": "loom memory big-dream --execute --yes",
