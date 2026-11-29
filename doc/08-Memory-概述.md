@@ -1,212 +1,70 @@
-# Memory Layer 概述
+# 記憶寫入、治理與維護
 
-> **「記憶是架構的基底，不是後期加上的插件。」**
+## 現行資料模型
 
-Memory Layer 是 Loom 的長期知識庫。它從第一行 code 就內建於架構中，而不是作為一個可插拔的「功能」存在。
+`loom/core/memory/store.py:SQLiteStore` 初始化 SQLite/WAL schema。
+`facade.py:MemoryFacade` 組合寫入與查詢；session 在 start 時建立 governor，
+不是由模型決定是否啟用治理。
 
----
+| 資料 | 實作 | 用途 |
+|---|---|---|
+| Semantic facts | `semantic.py` | 明確的 key/value 記憶、來源、confidence、domain、temporal |
+| Relationships | `relational_bridge.py` | 三元組儲存在 semantic_entries 的 rel: key；沒有獨立現行 relational store |
+| Skills metadata | `procedural.py` | 可載入技能的 catalog 與歷史 metrics |
+| Session history | `session_log.py` | 對話、工具輸入輸出、turn 狀態及子代理 trace |
+| Episodic legacy rows | `episodic.py` | 保留歷史讀取；現行 parent/child 不再產生 episodic 經歷 |
+| Document projection | `documents.py` | 設定 collection 內 Markdown 的可檢索 section 與版本 |
 
-## 四種記憶類型
+原始經歷的來源是 SessionLog。保留舊 schema 或 reader 不代表 automatic extraction、TTL、
+TaskReflector、CounterFactual 或 confidence EMA producer 仍存在。
+召回與 refs 見[Memory Search](11-Memory-Search.md)。
 
-Loom 的記憶系統模擬人類認知中的四種記憶類型：
+## 明確寫入
 
-```
-┌──────────────────────────────────────────────────────────────┐
-│                     人類認知           Loom                   │
-├──────────────────────────────────────────────────────────────┤
-│  情節記憶（Episodic）  │  剛發生的事       │  EpisodicMemory │
-│  語義記憶（Semantic）  │  知道的事實       │  SemanticMemory │
-│  程序記憶（Procedural）│  如何做的技能     │  ProceduralMemory│
-│  關係（Relational）   │  事物間的關係     │  SemanticMemory │
-│                       │                  │  + relational_bridge │
-└──────────────────────────────────────────────────────────────┘
-```
+`memorize` 的 tool factory 在 `loom/platform/cli/tools.py`，
+透過 MemoryFacade.memorize 與 MemoryGovernor.governed_upsert 寫入；
+key/value、confidence 及 domain/temporal 要反映實際事實。
+`relate` 透過 facade 與 bridge 寫三元組，同樣回報治理後結果。
 
-> **#451 phase B**：原本獨立的 ``RelationalMemory`` 子系統已退役。三元組
-> ``(subject, predicate, object)`` 編碼為 ``SemanticEntry`` 行（key
-> ``rel:{subject}::{predicate}``），由 ``loom/core/memory/relational_bridge.py``
-> 提供 ``upsert_triple`` / ``get_triple`` / ``query_triples`` /
-> ``delete_triple`` 助手。``recall`` 是唯一讀取入口；命中 ``rel:*`` 鍵
-> 時結果帶 ``type="relational"`` 標記，agent 看得到 kind 但不需切換 verb。
+`GovernedWriteResult` 的 written、trust_tier、adjusted_confidence、
+contradictions_found、resolution 才是寫入結果。
+呼叫工具不等於必定 admission；拒絕、kept、superseded 或 replaced 要依實際結果解讀。
 
-### Anti-pattern 記憶（v0.2.5.1）
+## Governor 與衰減
 
-當工具執行失敗且該工具有 SkillGenome 記錄時，會觸發**反事實反思**（Counter-factual Reflection）：
+`governance.py` 管理來源 trust tier、admission 與 contradiction；
+`contradiction.py` 決定保留／取代／supersede。
+admission 包含資訊量、重複檢查及可用時的 embedding 相似度，不把 rank 或 cosine 當真實性證明。
 
-```
-execution_error 發生
-    ↓
-LLM 分析：「這個失敗是什麼 pattern 造成的？下次應避免什麼？」
-    ↓
-寫入 SemanticMemory（兩條路徑都同表）：
-  key = "skill:<name>:anti_pattern:<timestamp>"       ← 純語義事實
-  key = "rel:skill:<name>::has_anti_pattern"          ← 三元組（橋接編碼）
-  key = "rel:loom-self::should_avoid:<tool_name>"     ← 三元組（橋接編碼）
-```
+`lifecycle.py` 使用 domain、temporal、source 與存取狀態計算有效 confidence。
+維護可以先封存，再於符合條件時刪除；不是所有資料都套同一個固定 TTL。
+`[memory.lifecycle]` 控制 daemon sweep；`[memory.governance]` 調整 admission 與 decay 閾值。
+鍵的來源與範例見[設定](37-loom-toml-參考.md)。
 
-`MemoryIndex` 在 session 啟動時讀取 `should_avoid` 三元組，agent 在每次對話開始就知道自己過去踩過的坑。
+## 健康與普查
 
----
+`health.py:MemoryHealthTracker` 記錄 memory operation 的成功、失敗與健康；
+`census.py` 提供 corpus 結構統計。
+`memory_health(view="corpus")` 會儲存當日 census snapshot，不能當成純唯讀工具。
+`memory_prune(dry_run=true)` 預覽，false 才清理；它目前註冊為 SAFE，但仍可封存及刪資料。
+工具文字回報 examined／pruned／retained，沒有 archived/deleted 分拆時不可自行編造。
 
-## 後端：SQLite WAL 模式
+來源：`loom/platform/cli/tools.py:make_memory_health_tool`、
+`loom/core/memory/maintenance.py:make_memory_prune_tool`、
+`loom/core/memory/semantic.py:prune_decayed`。
 
-所有記憶統一使用 SQLite，WAL（Write-Ahead Logging）模式：
+## 夢與全庫維護
 
-```python
-store = SQLiteStore(path="~/.loom/memory.db")
-store.execute("PRAGMA journal_mode=WAL")
-```
+`loom/core/cognition/consolidation.py`、`distillation.py` 實作 daemon 使用的收斂與蒸餾；
+`big_dream.py` 是 `loom memory big-dream` 的全庫操作。
+`loom/autonomy/daemon.py` 依 `[memory.consolidation_dream]` 與 `[memory.distill_dream]` 排程。
+execute 開關控制是否允許寫入；原始記憶的 provenance 與合併結果由實作維護。
 
-**為什麼用 SQLite？**
+夢不是一般 agent tool；不要呼叫已移除的 dream_cycle／convergent_dream／distill_dream。
+CLI 大夢會涉及資料寫入、備份及模型呼叫，參數及預設 preview 見[CLI](33-CLI-命令.md)。
 
-| 考量 | 決策 |
-|------|------|
-| 延遲特性 | 本地 daemon，網路資料庫過度設計 |
-| 併發需求 | WAL 模式支援讀者並行寫入（寫不阻塞讀）|
-| 部署複雜度 | 單檔案，無需 DBA |
-| 故障恢復 | WAL 確保 transactions 的 durability |
+## Attention
 
----
-
-## Session Log 結構化（v0.2.5.3）
-
-`session_log` 表格（記錄對話歷史）新增結構化欄位：
-
-| 欄位 | 說明 |
-|------|------|
-| `raw_json` | 工具 `tool_use` / `tool_result` blocks 分別儲存，與 human-readable `content` 分離 |
-| `idx_session_log_role` | 加速查詢特定 role 的所有訊息（如「列出 session X 的所有工具呼叫」）|
-
-`load_messages()` 三層 fallback：
-1. `raw_json` 欄位 → 結構化解析
-2. legacy `format=raw_message` → 向後相容
-3. plain text → 最舊記錄的純文字 fallback
-
----
-
-## 統一路徑與初始化
-
-所有 Memory 類別共享同一個 `SQLiteStore` 實例（連接池）：
-
-```python
-# loom/core/memory/store.py
-class SQLiteStore:
-    _instance: SQLiteStore | None = None
-
-    def __init__(self, db_path: str = "~/.loom/memory.db"):
-        self.path = os.path.expanduser(db_path)
-        self.conn = aiosqlite.connect(self.path)
-        self.conn.execute("PRAGMA journal_mode=WAL")
-
-    @classmethod
-    def get_instance(cls) -> "SQLiteStore":
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
-```
-
-各 Memory 類別在初始化時接收同一 store 實例，確保所有操作在同一 transaction 上下文內。
-
----
-
-## Memory Governance（v0.2.9.0）
-
-所有語義記憶寫入都通過一個永遠開啟的治理層 `MemoryGovernor`，提供：
-
-- **Trust-tier 信任分級**：每個來源字串（`"manual"`, `"session:*"`, `"dreaming"` 等）映射至 0.5–1.0 的信任等級，confidence floor 由 tier 決定
-- **矛盾偵測**：寫入前比對現有事實，依信任等級自動 REPLACE / KEEP / SUPERSEDE
-- **Admission Gate**：Session 壓縮前過濾低品質 / 重複事實（信心值 < 0.5）
-- **Decay Cycle**：Session 結束時清除 Episodic TTL 過期條目、Semantic 低信心條目、Relational dreaming 三元組
-
-詳見 [08b-Memory-Governance.md](08b-Memory-Governance.md)
-
----
-
-## Session 生命週期的記憶流向
-
-```
-Agent 執行任務
-    ↓
-每次 tool call → TraceMiddleware → EpisodicMemory.write()
-    ↓
-Session 結束 → compress_session()
-    → MemoryGovernor.evaluate_admission()  ← Admission Gate（v0.2.9.0）
-    → 轉換為 FACT → MemoryGovernor.governed_upsert()
-    → 矛盾偵測 → SemanticMemory.upsert() 或跳過
-    ↓
-Session.stop() → MemoryGovernor.run_decay_cycle()  ← Decay Cycle（v0.2.9.0）
-    ↓
-Semantic / Procedural / Relational → 長期保存
-```
-
----
-
-## 與其他層的關係
-
-```
-Memory Layer（基底）
-    │
-    ├──▶ Harness Layer（TraceMiddleware 寫入 episodic）
-    ├──▶ Cognition Layer（Reflection API 讀取）
-    ├──▶ Autonomy Engine（Action Planner 取用 context）
-    └──▶ Task Engine（可選：寫入執行結果到 semantic）
-```
-
----
-
-## Phase 4 的演進：Pull Mode
-
-### 舊模式（Push）
-
-```
-Session 開始 → 載入全部 semantic facts → 塞入 context → 稀釋
-```
-
-缺點：無關事實占據 context 空間熱門關鍵詞的 token。
-
-### 新模式（Pull，Phase 4）
-
-```
-Session 開始 → 載入 MemoryIndex（輕量目錄）→ Agent 按需呼叫 recall()
-```
-
-MemoryIndex 是一個極輕量的摘要（約 100-200 tokens），永遠駐留 context。Agent 透過 `recall(query)` 按需召回相關內容，而不是一次全部載入。
-
-詳細：請參閱 [12-Memory-Index.md](12-Memory-Index.md)
-
----
-
-## Phase 5 升級：Embedding 搜尋 + SQLite FTS5
-
-| 階段 | 機制 |
-|------|------|
-| Phase 5 | MiniMax Embedding cosine similarity（**第一優先**）→ SQLite FTS5 BM25 fallback → recency fallback |
-| Phase 4 | SQLite FTS5 BM25（全功能）|
-
-v0.2.5.2 將 Phase 4 的 Python 層 BM25 替換為 **SQLite FTS5**：
-
-```sql
--- 自動同步的虛擬表（INSERT/UPDATE/DELETE 觸發器）
-CREATE VIRTUAL TABLE semantic_fts
-USING fts5(key, value, content='semantic_entries', content_rowid='rowid');
-```
-
-優點：SQLite 原生 BM25 計算、正確 Unicode 分詞、記憶體佔用低。`initialize()` 啟動時執行 `rebuild`，所有現有記錄自動建立索引。
-
----
-
-## 四種記憶的生命週期對照
-
-| 類型 | Session 內寫入 | Session 結束後 | 長期保存 | 可失效 |
-|------|---------------|----------------|---------|-------|
-| Episodic | ✅ 每次 tool call | 壓縮為 FACT（Admission Gate 過濾） | ❌ | ✅ TTL 30 天（Decay Cycle）|
-| Semantic | ✅ governed_upsert（Trust tier + 矛盾偵測） | — | ✅ | ✅ confidence 衰減 < 0.1 |
-| Procedural | ✅ Skill 評估結果 | — | ✅ | ✅ confidence ≤ 閾值 |
-| Relational | ✅ Agent 呼叫 relate、Anti-pattern 反思寫入 | — | ✅ | ✅ dreaming 加速衰減 |
-
----
-
-## 下一章
-
-- [09-四種記憶詳解.md](09-四種記憶詳解.md) — 各記憶類型的詳細說明
-- [12-Memory-Index.md](12-Memory-Index.md) — Pull Mode 的輕量索引機制
+`[memory.attention] enabled = true` 時才註冊 memory_attend；
+`attention.py` 的 prepared／shelved 清單記錄 agent 選擇關注的事實及版本 hash。
+prepared brief 只取符合狀態與目前有效內容的項目，不是每 turn 自動把全部 facts 注入。

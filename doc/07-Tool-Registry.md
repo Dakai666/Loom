@@ -1,129 +1,61 @@
-> **#708 S4a 退役註記（2026-11-27）**：`@loom.tool`、`AdapterRegistry`、`LoomPlugin`、`PluginRegistry`
-> 與 `loom_tools.py` 自動掃描已退役。新增工具請直接註冊 `ToolDefinition` 至 `ToolRegistry`，
-> 或透過 `loom.toml` 的 `[[mcp.servers]]` 接入外部 MCP 工具（詳見 [29-Extensibility-概述.md](29-Extensibility-概述.md)）。
+# Tool Registry 與工具擴充
 
-# Tool Registry
+## ToolDefinition
 
-ToolRegistry 是 Loom 的工具管理中心，負責儲存所有工具的定義、提供雙 provider schema 輸出。
+`loom/core/harness/registry.py` 定義 `ToolDefinition` 與 `ToolRegistry`。
+每個工具至少提供 name、description、trust_level、input_schema、executor。
+可另外設定 capabilities、tags、preconditions、precondition_checks、post_validator、rollback_fn、
+impact_scope、scope_resolver、scope_descriptions 與 inline_only。
 
----
+- `trust_level` 描述工具的政策等級；capabilities 描述 EXEC、NETWORK、MUTATES 等效果。
+- `scope_resolver(call)` 應將本次實際參數解析為資源需求，避免僅以工具名稱判斷權限。
+- `inline_only` 讓目的就是回傳內容的工具免於 JIT 再次外溢到 scratchpad。
+- `post_validator` 驗證成功呼叫的實際效果；需要語意驗證時用 VerifierResult 表達原因。
 
-## 核心資料結構：ToolDefinition
+## 最小註冊範例
 
-```python
-@dataclass
-class ToolDefinition:
-    name: str                      # 唯一識別名稱
-    description: str               # 描述（供 LLM 理解用途）
-    trust_level: TrustLevel        # 信任等級
-    input_schema: dict[str, Any]   # JSON Schema（arg name / type / required）
-    executor: Callable[[ToolCall], Awaitable[ToolResult]]  # 實際執行函數
-    tags: list[str] = field(default_factory=list)  # 標籤（可選）
-    capabilities: ToolCapability = ToolCapability.NONE
-    scope_resolver: Callable[[ToolCall], ScopeRequest] | None = None
-```
+以下定義純文字工具；將 register 放進你控制的 session 組裝處，原生組裝點是
+`loom/core/session.py:LoomSession.start`。這段不會由目錄掃描自動發現。
 
-### ToolResult 結構
+~~~python
+from loom.core.harness.middleware import ToolResult
+from loom.core.harness.permissions import TrustLevel
+from loom.core.harness.registry import ToolDefinition
 
-工具執行結果的完整定義見 [06-Middleware-詳解.md](06-Middleware-詳解.md#toolresult)。
-
----
-
-## 註冊流程
-
-### 內建工具
-
-```python
-registry = ToolRegistry()
-
-registry.register(
-    ToolDefinition(
-        name="read_file",
-        description="Read contents of a file",
-        trust_level=TrustLevel.SAFE,
-        input_schema={
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "description": "File path"}
-            },
-            "required": ["path"]
-        },
-        executor=read_file_impl,   # async def (ToolCall) -> ToolResult
+async def echo(call):
+    return ToolResult(
+        call_id=call.id,
+        tool_name=call.tool_name,
+        success=True,
+        output=call.args["text"],
     )
-)
-```
 
-### 外部 MCP 工具
+session.registry.register(ToolDefinition(
+    name="echo",
+    description="Return the supplied text.",
+    trust_level=TrustLevel.SAFE,
+    input_schema={
+        "type": "object",
+        "properties": {"text": {"type": "string"}},
+        "required": ["text"],
+    },
+    executor=echo,
+))
+~~~
 
-外部工具透過 `loom.toml` 的 `[[mcp.servers]]` 在 `LoomSession.start()` 時由 `load_mcp_servers_into_session()` 連線並以 `<server>__<tool>` 前綴註冊進 `ToolRegistry`；`GUARDED` 唯讀工具可透過 `tool_effects` 顯式宣告效果（詳見 [29-Extensibility-概述.md](29-Extensibility-概述.md) 與 [31b-MCP-Server-實作.md](31b-MCP-Server-實作.md)）。
+工具名稱須符合 `^[a-zA-Z0-9_-]+$`；namespace 用 `__`，不可用 `.`、`:` 或 `/`。
+`get`、`list` 查 catalog；`to_anthropic_schema` 與 `to_openai_schema` 分別產生 provider 格式。
+register 同名會更新該名稱的定義，擴充時應避免意外覆蓋既有工具。
 
----
+## 擴充入口
 
-## Schema 輸出
+內建工具 factories 主要在 `loom/platform/cli/tools.py`、`skill_tools.py`；
+Discord tools 在 `loom/platform/discord/tools.py`。
+外部服務使用[MCP](31b-MCP-Server-實作.md)，工具名稱為 `<server>__<tool>`。
 
-ToolRegistry 提供兩種 schema 格式，用於不同的 LLM provider：
+Python Plugin／Adapter、LoomPlugin、PluginRegistry、AdapterRegistry、`@loom.tool` 與
+`loom_tools.py` 掃描已移除，不是可用擴充方式。
+`loom/core/config.py` 對舊 plugin/adapter 設定鍵作 keyed log-once WARNING，但不再載入它們。
 
-### to_anthropic_schema()
-
-輸出 [Anthropic tool use format](https://docs.anthropic.com/en/docs/build-with-claude/tool-use)：
-
-```python
-registry.to_anthropic_schema()
-# [
-#   {
-#     "name": "read_file",
-#     "description": "...",
-#     "input_schema": {
-#       "type": "object",
-#       "properties": {...},
-#       "required": [...]
-#     }
-#   }
-# ]
-```
-
-### to_openai_schema()
-
-輸出 [OpenAI tool calling format](https://platform.openai.com/docs/guides/function-calling)：
-
-```python
-registry.to_openai_schema()
-# [
-#   {
-#     "type": "function",
-#     "function": {
-#       "name": "read_file",
-#       "description": "...",
-#       "parameters": {...}
-#     }
-#   }
-# ]
-```
-
----
-
-## 工具查詢
-
-```python
-# 依名稱查詢
-tool = registry.get("read_file")
-
-# 列出所有工具
-all_tools = registry.list()
-
-# 按 Trust Level 篩選（需自行過濾）
-guarded_tools = [t for t in registry.list() if t.trust_level == TrustLevel.GUARDED]
-
-# 按標籤篩選（例如外部 MCP 工具）
-mcp_tools = [t for t in registry.list() if "mcp" in t.tags]
-```
-
----
-
-## 工具定義的最佳實踐
-
-1. **description 要具體** — 告訴 LLM 何時應該呼叫這個工具
-2. **input_schema 要完整** — 包含所有必要參數與可選參數
-3. **Trust Level 要準確** — 避免過度寬鬆導致安全漏洞
-4. **executor 要非同步化** — 使用 `async def`，避免阻塞 event loop
-5. **executor 不拋異常** — 錯誤透過 `ToolResult(success=False, error=...)` 回傳
+新增有副作用的工具時，應一併查閱[Harness](04-Harness-概述.md)及[授權邊界](58-授權模式與技能邊界.md)，
+並以 focused tests 驗證 schema、resolver、拒絕與結果路徑。

@@ -1,196 +1,53 @@
-# Session 管理
-
-Session 是 Loom 的對話 runtime。實作上沒有 `loom/core/session/` package；權威入口是單檔 `loom/core/session.py` 的 `LoomSession`，持久化歷史則由 `loom/core/memory/session_log.py` 的 `SessionLog` 負責。
-
----
-
-## 真實模組分工
-
-| 模組 | 職責 |
-|------|------|
-| `loom/core/session.py` | `LoomSession` runtime、工具註冊、turn loop、pause/resume/cancel/stop |
-| `loom/core/memory/session_log.py` | SQLite `sessions` / `session_log` 兩張表的讀寫 |
-| `loom/platform/cli/main.py` | `loom chat`、`loom sessions` CLI 與 slash commands |
-| `loom/platform/session_registry.py` | 進程內 active session registry，供 chime / Discord runtime 查找 |
-
-Session 的 runtime 狀態與持久化資料沒有拆成 `models.py`、`manager.py`、`store.py`；這些舊路徑不存在。
-
----
+# Session 生命週期與續接
 
 ## LoomSession
 
-`LoomSession` 是 live agent runtime。它擁有主要 agent loop、permission context、tool registry、memory facade、prompt stack、ledger emitter、notification router 等 session-scoped 物件。
+`loom/core/session.py:LoomSession` 是 CLI、Discord、autonomy 與 MCP 共用的 runtime。
 
-```python
-# loom/core/session.py
-class LoomSession:
-    def __init__(
-        self,
-        model: str | None = None,
-        db_path: str | None = None,
-        resume_session_id: str | None = None,
-        ...
-    ):
-        self.session_id = resume_session_id or str(uuid.uuid4())[:8]
-        self._resume = resume_session_id is not None
-        self.perm = PermissionContext(session_id=self.session_id)
-        self.registry = ToolRegistry()
-```
+| 階段 | 主要責任 |
+|---|---|
+| 建構 | 讀設定、建立 registry、permissions、context budget、jobs 與平台共用狀態 |
+| `start()` | 開 DB、governor、session log、ledger，載入 prompt/skills/MCP，組裝 pipeline |
+| `stream_turn()` | 組合本回合輸入，串流模型回應，dispatch 工具，處理結果與 turn 結束 |
+| `stop()` | 取消／收尾工作、卸 checks 與 open-slot grants、關閉連線及存儲 |
 
-主要生命週期：
+工具請求與 response events 供平台呈現，核心不依賴特定 UI。
+`LoomSession.start` 的 startup diagnostic 檢查 wiring，失敗會顯示及記錄，不直接中止啟動。
+這與已退役的技能自我診斷不是同一功能。
 
-| 方法 | 說明 |
-|------|------|
-| `start()` | 載入 config、prompt stack、memory、tools、plugins、ledger、session log |
-| `stream_turn(user_input)` | 執行一輪對話並串流事件 |
-| `cancel()` | 中止進行中 turn 的 in-flight 工作（abort controller）。`pause()`／`resume()`／`resume_with()` 與 `TurnPaused` 在 #704 S6 移除（`/pause` 已在 S4 退役，之後沒有呼叫者）|
-| `stop()` | flush memory health、compact、更新 session metadata、關閉資源 |
+## SessionLog 與續接
 
----
+`loom/core/memory/session_log.py` 保存 sessions、messages 與工具 trace。
+CLI 支援：
 
-## SessionLog
-
-`SessionLog` 是持久化 session metadata 與完整對話歷史的 SQLite gateway。
-
-```python
-# loom/core/memory/session_log.py
-class SessionLog:
-    async def create_session(
-        self, session_id: str, model: str, title: str | None = None
-    ) -> None: ...
-
-    async def log_message(
-        self,
-        session_id: str,
-        turn_index: int,
-        role: str,
-        content: str,
-        metadata: dict[str, Any] | None = None,
-        raw_json: str | None = None,
-    ) -> None: ...
-
-    async def list_sessions(self, limit: int = 20) -> list[dict[str, Any]]: ...
-    async def get_session(self, session_id: str) -> dict[str, Any] | None: ...
-    async def load_messages(self, session_id: str) -> list[dict[str, Any]]: ...
-    async def delete_session(self, session_id: str) -> None: ...
-```
-
-兩張資料表：
-
-| 表 | 用途 |
-|----|------|
-| `sessions` | `session_id`、model、title、started_at、last_active、turn_count |
-| `session_log` | 每個 user / assistant / tool 訊息，包含 raw assistant JSON 以支援 resume |
-
-`create_session()` 使用 `INSERT OR IGNORE`，所以 resume 已存在 session 時不會覆蓋 metadata。`log_message()` 在 hot path 會吞掉例外並記錄 warning，避免 DB 問題阻塞 agent turn。
-
----
-
-## Session 生命週期
-
-```
-new LoomSession
-      │
-      ▼
-start()
-      │
-      ├─ new session: SessionLog.create_session()
-      └─ resume: SessionLog.load_messages() + restore turn_index
-      │
-      ▼
-stream_turn()
-      │
-      ├─ tool batch boundary 可 pause/resume/cancel
-      ├─ 訊息寫入 SessionLog
-      └─ turn metadata 更新
-      │
-      ▼
-stop()
-      ├─ memory health flush
-      ├─ optional compaction
-      └─ SessionLog.update_session()
-```
-
-Loom 目前沒有 enum 型 `ACTIVE / PAUSED / COMPLETED / ARCHIVED` session status 欄位。CLI 顯示的 session 清單主要依 `last_active` 排序，並用目前載入的 `session_id` 標示 active。
-
----
-
-## CLI 操作
-
-### 建立或恢復 chat session
-
-```bash
-# 建立新 session
-loom chat
-
-# 恢復最近 session
+~~~bash
 loom chat --resume
-
-# 恢復指定 session
-loom chat --session <session_id>
-
-# 啟動時設定或覆蓋 title
-loom chat --name "Research run"
-```
-
-### 管理已保存 sessions
-
-```bash
-# 列出最近 sessions
+loom chat --session SESSION_ID
+loom chat --name "文件核對"
 loom sessions list --limit 20
+loom sessions show SESSION_ID
+~~~
 
-# 顯示完整對話 replay
-loom sessions show <session_id>
+SESSION_ID 使用實際 list 結果；resume 載入保存訊息並修補 tool-call/result 配對。
+`sessions rm SESSION_ID` 會刪該 session 及 messages，是資料刪除命令。
+模型切換、tier 切換及 title 更新會同步目前 session metadata；續接不代表重跑先前工具。
 
-# 刪除 session metadata 與訊息
-loom sessions rm <session_id>
-```
+來源：`loom/platform/cli/main.py` 的 chat、sessions_*，
+`loom/core/session.py` 的訊息 sanitize 與模型切換路徑。
 
-目前沒有 `sessions complete`、`sessions archive` 或 `sessions export` CLI 子命令；需要匯出時通常從 `SessionLog.load_messages()` 或 DB 查詢層讀出。
+## Turn 與歷史
 
----
+Session log 保存原始經歷；子代理 trace 可由統一 recall 找回。
+tool outputs 的呈現可被 JIT 分頁與舊訊息 mask 縮短，不等於原始經歷被寫成語義摘要。
+`_smart_compact` 只管理模型上下文。
 
-## 程式化操作
+重複工具呼叫由 `loom/core/harness/repeat_guard.py` 與 session loop 提醒／終止；
+它不是工具效果正確性的 verifier。
+end_turn、取消、provider error 與 tool failure 要按各自記錄判斷，不把未知 outcome 補成失敗。
 
-建立 runtime session：
+## 平台差異
 
-```python
-from loom.core.session import LoomSession
-
-session = LoomSession(model="claude-sonnet-4-6")
-await session.start()
-async for event in session.stream_turn("幫我整理今天的任務"):
-    ...
-await session.stop()
-```
-
-讀取已保存 session：
-
-```python
-import aiosqlite
-from loom.core.memory.session_log import SessionLog
-
-async with aiosqlite.connect("~/.loom/memory.db") as conn:
-    log = SessionLog(conn)
-    recent = await log.list_sessions(limit=20)
-    messages = await log.load_messages(recent[0]["session_id"])
-```
-
----
-
-## 與 active registry 的關係
-
-`SessionLog` 保存歷史；`loom/platform/session_registry.py` 只保存目前進程內活著的 `LoomSession` 物件。Discord chime 模式會用 registry 找指定 thread 對應的 active session，找不到時依 trigger 的 `target.fallback` 決定 skip 或開獨立 session。
-
----
-
-## 總結
-
-| 概念 | 現行實作 |
-|------|----------|
-| Live runtime | `LoomSession` |
-| Persistent history | `SessionLog` |
-| Session metadata | SQLite `sessions` table |
-| Message replay | SQLite `session_log` table |
-| CLI list/show/delete | `loom sessions list/show/rm` |
-| In-process lookup | `SessionRegistry` |
+CLI 由單一 LoomApp 處理輸入、串流、confirm 與 footer；
+Discord 按 thread 管理 session，chime 與使用者 turn 共用鎖但保留 origin。
+MCP 提供工具介面，autonomy 可選獨立 session 或 chime。
+相關入口見[CLI](33-CLI-命令.md)、[Discord](36b-Discord-Bot-平台.md)、[自主引擎](19-Autonomy-概述.md)。

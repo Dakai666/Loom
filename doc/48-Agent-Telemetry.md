@@ -1,87 +1,45 @@
-# Agent Telemetry 自我觀測層
+# Ledger 與健康觀察
 
-> Issue #142 — 讓 agent 能看見自己。
+## AgentLedger
 
-## 目標與設計原則
+`loom/core/ledger/store.py:LedgerStore` 使用獨立於 memory store 的事件 DB；
+預設位置由 `_default_db_path` 在使用者 home 的 `.loom` 下決定。
+`[ledger] enabled = true` 時 session 注入 LedgerEmitter，
+turn、tool lifecycle、permission decision、memory operation 等事件共用時間線。
 
-Loom 有完整的 memory health（#133）觀測記憶子系統，但 agent 本身的行為沒有鏡子可照。#142 補上這一層：
+| 模組 | 用途 |
+|---|---|
+| `loom/core/ledger/schema.py` | Event 與 typed payload |
+| `loom/core/ledger/emitter.py` | Append 事件、correlation context |
+| `loom/core/ledger/replay.py` | Turn／tool／memory／permission 重建 |
+| `loom/core/ledger/envelope_view.py` | 執行 envelope projection |
+| `loom/core/ledger/pull.py` | 查詢事件 |
 
-- **pull-based 優先**：預設不往 context 裡塞狀態。agent 要看時主動呼叫 `agent_health`。
-- **push 只在異常時**：某維度真的越界才在 turn 邊界注入一行警示，避免變成噪音。
-- **hot-path 零 I/O**：計數器都在記憶體，`persist_interval` 決定批次落盤節奏；`stop()` 最終 flush。
-- **char-weighted token 歸因**：不引入 tokenizer 依賴，用字元數按比例分攤 `input_tokens`（±15% 典型誤差，總數仍是真值）。
+ledger 是操作證據，不是每次模型敘述的事實保證。
+enabled=false 時保留舊資料；不因停用自動刪庫。
 
-## 三個維度（v1）
+## ledger_query
 
-| 維度 | 觀測什麼 | 異常條件 |
-|------|---------|----------|
-| `tool_call` | 每工具成功/失敗/延遲 | 失敗率 > 30% 且樣本 ≥ 5 |
-| `context_layout` | 上下文層的 token 佔比（SOUL / Agent / messages） | 無觸發邏輯，供查詢 |
-| `memory_compression` | episodic → semantic 的 fact-yield 比率 | 近 10 次 yield < 20% 且 runs ≥ 3 |
+`loom/platform/cli/tools.py:make_ledger_query_tool` 提供主 session 的 SAFE 查詢工具。
+接受一條唯讀 SQL、limit 預設 50 且最大 200，
+限制輸出 cell 與總長度，並作 secrets 遮罩及查詢 deadline。
+未通過查核的 SQL 會失敗，不提供任意 sqlite shell；
+subagent 不取得此工具。
 
-維度集合以 `loom.toml [telemetry].dimensions` 覆寫，省略時用 `DEFAULT_DIMENSIONS`。
+permission_mode_change 與 approval_review 等事件可用來核對決策來源；
+工具失敗、取消及 unattended skip 應按事件 outcome 區分。
 
-## 持久化
+## Agent telemetry
 
-單表 `agent_telemetry`：
+`loom/core/infra/telemetry.py:AgentTelemetryTracker` 在記憶體記錄 hot-path 指標，
+定期將 dimension/session 的 JSON snapshot 存入 agent_telemetry。
+`[telemetry] enabled` 控制註冊，persist_interval 控制 flush 頻率。
+目前維度包括 tool_call、context_layout、runtime_identity、context_budget、
+session_turns、loaded_skills；具體註冊由 `LoomSession.start` 決定。
 
-```sql
-CREATE TABLE agent_telemetry (
-    dimension   TEXT NOT NULL,
-    session_id  TEXT NOT NULL,
-    payload     TEXT NOT NULL,   -- JSON snapshot
-    updated_at  TEXT NOT NULL,
-    PRIMARY KEY (dimension, session_id)
-);
-```
+`agent_health` 顯示目前狀態與可用歷史。
+context_layout 以 provider 回報的 input_tokens 為總量，再作層級歸因，是估計而非 tokenizer 精確拆分。
+舊 memory_compression snapshot 可明確查讀，但現行 tracker 不產生該維度。
+retention_days 在範例仍標 reserved，不能宣稱已自動執行歷史清除。
 
-一個 session 在每個維度最多佔一列，跨 session 查詢用 `json_extract`。
-
-## 生命週期
-
-```text
-session.start()   → AgentTelemetryTracker + ensure_table()
-each LLM response → context_layout.update_total(input_tokens)
-each tool_end     → tool_call.record(...)
-compress_session  → memory_compression.record(entries, facts)
-batch boundary    → maybe_flush()（達到 persist_interval 才寫 DB）
-turn boundary     → anomaly_report() 有內容就注入 <system-reminder>
-session.stop()    → final flush()
-```
-
-## `agent_health` 工具
-
-| 參數 | 效果 |
-|------|------|
-| _(none)_ | 完整 detail report（三個維度） |
-| `minimal=true` | 一行摘要 |
-| `dimension="tool_call"` | 單一維度的 detail |
-
-工具自動在尾端附上 `anomaly_report()` 的內容（若有），agent 不用再打第二次。
-
-## 配置
-
-```toml
-[telemetry]
-enabled          = true
-persist_interval = 100            # 每 N 個 hot-path 事件落盤一次
-retention_days   = 30             # 保留給未來 decay 使用
-# dimensions = ["tool_call", "context_layout", "memory_compression"]
-```
-
-停用：`enabled = false`。tracker 不會建立、工具也不會註冊。
-
-## 新增維度
-
-繼承 `DimensionTracker` 實作 `snapshot` / `render_summary` / `render_detail`，可選擇覆寫 `has_anomaly` / `describe_anomaly` / `load_from`。然後在 `_build_dimension()` 加一個分支。
-
-## 與 `memory_health` 的差別
-
-| | `memory_health` (#133) | `agent_telemetry` (#142) |
-|---|---|---|
-| 觀察對象 | 記憶子系統的 I/O 成敗 | agent 自己的行為 |
-| 資料粒度 | 按 operation + 成敗 | 按 dimension，結構可變 |
-| 跨 session | 有 prior session 回報 | 留空白（未來考慮） |
-| Push 時機 | session 啟動注入 prior issues | turn 邊界注入異常 |
-
-兩者並行存在、互補。
+記憶 operation health 與 corpus census 是不同資料，見[記憶維護](08-Memory-概述.md)。
