@@ -26,7 +26,8 @@ Bot 的文字指令在 bot.py；Discord 原生 slash 在 commands.py 註冊，�
 常用文字指令：
 `/help`、`/new`、`/sessions`、`/model`、`/tier`、
 `/personality`、`/compact`、`/stop`、`/mode`。
-精確參數以 `loom/platform/command_catalog.py` 與 bot.py 的 command dispatch 為準。
+文字指令的精確參數以 `loom/platform/discord/bot.py` 的 command dispatch 為準，原生 slash 以
+`loom/platform/discord/commands.py` 為準；`loom/platform/command_catalog.py` 只提供跨前端 `/personality` 補全 helper。
 
 `/mode safe|self|yolo` 是經 allowlisted operator 驗證的文字指令；
 不是模型工具，也不是本地 loom.toml 欄位。

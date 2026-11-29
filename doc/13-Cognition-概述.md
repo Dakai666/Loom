@@ -76,10 +76,21 @@ provider 有 usage 時以本次總 input/output 更新，不把各輪總上下�
 
 ## ReflectionAPI
 
-`loom/core/cognition/reflection.py` 從已知 session-log outcome 產生 session summary、
-failure summary、tool success rate 與最近工具紀錄。
-`loom reflect --session ID` 顯示報告；`--legacy-episodic` 是明確標記的歷史 fallback。
-未知 outcome 不硬算失敗。
+`loom/core/cognition/reflection.py:ReflectionAPI` 是現行唯讀介面，由 session 與 loom reflect 使用：
+
+| 公開方法 | 回傳用途 |
+|---|---|
+| `recent_tool_calls()` | 最近 n 筆工具紀錄，最新優先，附來源與時間 |
+| `session_summary()` | 會話訊息、工具與已知／未知結果摘要 |
+| `skill_health_report()` | 活躍技能的歷史 confidence、usage_count、success_rate、tags，依 confidence 排序 |
+| `failure_summary()` | 只計已知失敗，另外列 unknown_outcomes |
+| `tool_success_rate()` | 以已知 outcome 作分母；全未知工具的 rate 為 None |
+
+`loom reflect --session ID` 顯示報告；未指定 session 時只顯示技能 health。
+來源採**整批擇一**，不按時間混併：預設使用 session_log；
+明確指定 `--legacy-episodic` 且整個 session 的 log 沒有任何已知工具 outcome 時，
+才以可取得的 legacy episodic 替代。較新的 unknown row 不會蓋過較舊的已知 log outcome 而啟動 fallback。
+未知 outcome 不硬算失敗；skill_health_report 讀歷史快照，不代表自動評分 producer 已恢復。
 
 此 API 不再驅動 TaskReflector、CounterFactual、自我診斷技能演化或 session-end confidence 更新。
 技能週報的現行角色見[技能](10-Skill-Genome.md)。

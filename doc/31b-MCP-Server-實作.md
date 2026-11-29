@@ -44,6 +44,16 @@ GUARDED MCP 工具缺宣告時保持 undeclared_effects 拒絕自動核准，
 來源：mcp_client.py 的 `make_mcp_effect_scope_resolver`、`connect_and_list_tools`；
 `loom/core/harness/approval.py` 的 DECLARED_MCP_EFFECTS 與 hard_boundary。
 
+## 既有服務設定核對
+
+升級或新增服務後，將已知唯讀工具的 tool_effects 放在它所屬的 `[[mcp.servers]]`，
+使用 server 暴露的原工具名，不含本地 server__ 前綴，並核對未匹配宣告的 warning。
+未宣告或被 mutating keyword 拒絕的 GUARDED 工具不會自動核准；無人值守可能因此 skip。
+不能為了消除警告而替實際寫入工具宣告唯讀 effect。
+
+舊 `[plugins]`、`[adapter]`、`[adapters]` 不再載入，只會 WARNING；可從部署設定移除，
+需要的外部能力以 MCP 重建。此行為由 `loom/core/config.py:_warn_retired_config_keys` 與 mcp_client.py 實作。
+
 ## 對外提供 Loom 工具
 
 ~~~bash

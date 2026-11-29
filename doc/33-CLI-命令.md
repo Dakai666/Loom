@@ -31,8 +31,9 @@ python -m pip install -e '.[dev]'
 不是每個命令都會用 `[memory] db_path` 覆蓋此預設。
 
 CLI 回合內常用 `/help`、`/model`、`/personality`、`/tier`、`/mode`、
-`/compact`、`/stop`；完整 dispatch 在 main.py，
-跨平台目錄為 `loom/platform/command_catalog.py`。
+`/compact`、`/stop`；完整 CLI dispatch 在 `loom/platform/cli/main.py`，Discord 的文字／原生 slash 分派分別在
+`loom/platform/discord/bot.py`、`loom/platform/discord/commands.py`；
+`loom/platform/command_catalog.py` 只提供跨前端 `/personality` 名稱發現與補全 helper。
 原 Textual TUI 入口已移除，prompt_toolkit LoomApp 是現行 CLI。
 
 ## 記憶與技能維護
@@ -74,6 +75,7 @@ HTTP API 的實際 routes 在 `loom/platform/api/server.py:create_app`。
 - `loom auth openai`：--api-key、--skip-codex-login、--env-file；互動設定可更新 .env。
 - `loom auth xai`：--no-browser、--timeout；xAI OAuth。
 - `loom auth chatgpt`：未帶子命令等同 login；另有 login、accounts、use、logout、models、verify。
-- `loom auth chatgpt verify --model MODEL_SLUG`：對實際帳號模型作 live verification，不是單純 catalog 查詢。
+- `loom auth chatgpt login`：--account 指定既存帳號或標籤、--new-account 新增帳號／workspace、--label 設本地名稱、--no-browser 只顯示登入網址、--timeout 等待 callback（預設 180 秒）。
+- `loom auth chatgpt verify`：可重複 --model SLUG 或選 --all-models；--account 選帳號、--output 寫 JSON 結果。會使用真實 plan allowance，provider 錯誤時停止，不是單純 catalog 查詢。
 
 credentials 與 provider route 的分工見[模型](13-Cognition-概述.md)。

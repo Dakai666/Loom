@@ -58,7 +58,7 @@ harness.mask_age_turns 管舊工具結果的上下文 mask；strict_sandbox 管 
 |---|---|---|
 | memory | db_path | session.py、CLI 大夢入口 |
 | memory.documents | collections | `loom/core/memory/documents.py:collections_from_config` |
-| memory.governance | admission_threshold、semantic_decay_threshold、dup_window_days、dup_lookback_limit、dup_similarity_threshold | `loom/core/memory/governance.py` |
+| memory.governance | admission_threshold、semantic_decay_threshold、dup_window_days、dup_lookback_limit、dup_similarity_threshold、semantic_dup_window_days | `loom/core/memory/governance.py` |
 | memory.lifecycle | enabled、interval_hours、min_gap_minutes、threshold | `loom/autonomy/maintenance.py`、`loom/core/memory/lifecycle.py` |
 | memory.attention | enabled | session.py、`loom/core/memory/attention.py` |
 | memory.distill_dream | enabled、interval_hours、execute、max_neighbourhoods、min_similarity、corpus_limit | `loom/autonomy/daemon.py`、`loom/core/cognition/distillation.py` |
@@ -76,7 +76,7 @@ memory.documents 的範例與同步限制見[召回](11-Memory-Search.md)。
 | autonomy.enabled | 引擎開關；`loom/autonomy/daemon.py` |
 | autonomy.circadian | enabled、timezone、start、sleep、session_prefix；`circadian/lifecycle.py` |
 | task_write.discord_reminder | Discord 清單提示；`loom/platform/discord/middleware.py` |
-| telemetry | enabled、persist_interval；session.py 與 infra/telemetry.py |
+| telemetry | enabled、persist_interval、dimensions；session.py 與 infra/telemetry.py |
 | cli.transient_hints | CLI hint 呈現；`loom/platform/cli/main.py` |
 | security.sandbox | backend 與 allow/deny lists、profiles；`loom/core/security/sandbox_runtime.py` |
 | mcp.servers | transport、trust_level、tool_effects；`loom/extensibility/mcp_client.py` |
@@ -89,7 +89,30 @@ memory.documents 的範例與同步限制見[召回](11-Memory-Search.md)。
 舊 plugins／adapter／adapters 根鍵只 warning，不載入。
 telemetry.retention_days 在範例是保留欄位，不能宣稱目前會自動清除。
 memory.skill_deprecation_threshold 在目前 consumer 沒有讀取，不能當成有效調校鍵。
-同理不要使用已退役的 reflection、prediction、Plugin 與 TUI 設定來嘗試開回舊功能。
+舊 `[reflection]` 自動反思／技能診斷與演化設定不能開回 TaskReflector、CounterFactual、SkillMutator 或 SkillPromoter。
+現行 ReflectionAPI 與 loom reflect 是唯讀介面，仍可使用，見[回顧](13-Cognition-概述.md)。
+prediction、Plugin 與 TUI 的舊設定也不會恢復已退役功能。
+
+## 其他現行設定
+
+| 區段 | 重點鍵與語意 | Consumer 來源 |
+|---|---|---|
+| timezone | user：使用者時區；缺值／無效時回 UTC | `loom/core/timezone.py:_ensure_user_zone`、`_load_timezone_config` |
+| notify.discord | webhook_url、rest_api_url、username：獨立 autonomy CLI 的 Discord webhook notifier | `loom/platform/cli/main.py:_autonomy_start` |
+| tools.image | enabled、default_provider；目前支援 openai | `loom/core/session.py:LoomSession.start` |
+| tools.image.openai | enabled（預設 true）、model（gpt-image-2）、auth_mode（auto） | 同上，make_openai_image_generation_tool 組裝 |
+| tools.tts | enabled、default_provider；目前支援 xai | `loom/core/session.py:LoomSession.start` |
+| tools.tts.xai | enabled、voice_id、language、format、auth_mode、sample_rate、bit_rate | 同上，make_xai_tts_tool 組裝 |
+| cognition.context_window_overrides | 模型名 → 正整數 context window，精確且區分大小寫；優先於 provider 與全域 ceiling | `loom/core/session_support.py:_resolve_context_window` |
+| cognition.output_max_tokens_overrides | 模型名 → output cap，精確且區分大小寫；優先於全域 output_max_tokens 與 provider native limit | `loom/core/session_support.py:_resolve_output_max_tokens` |
+| harness | reasoning_continuation：auto（預設）或 off；零工具且 max_tokens 中止時是否嘗試延續，仍有回合次數上限 | `loom/core/session.py` 的建構及 reasoning continuation 路徑 |
+| telemetry | dimensions：指定啟用的維度清單；缺值或空清單回 DEFAULT_DIMENSIONS | `loom/core/session.py` 建構與 `loom/core/infra/telemetry.py` |
+| memory.governance | semantic_dup_window_days：embedding 重複檢查時間窗；預設 None 為全庫，lexical 另用 dup_window_days | `loom/core/memory/governance.py:MemoryGovernor` |
+
+全域 `[cognition] context_window` 只對 provider native window 作上限，output_max_tokens 則取代 native output cap；
+兩個 overrides 的優先序與驗證不同，不能用未讀取的 max_tokens 鍵代替。
+notify.discord 的 webhook_url 優先序為 .env、process environment、TOML；
+rest_api_url 優先 TOML，再讀 .env 的 LOOM_API_URL。
 
 ## 環境變數
 
@@ -105,6 +128,8 @@ memory.skill_deprecation_threshold 在目前 consumer 沒有讀取，不能當�
 | BRAVE_SEARCH_KEY | native web_search 註冊 |
 | DISCORD_BOT_TOKEN、DISCORD_CHANNEL_ID、DISCORD_USER_ID | Discord 啟動與 allowlist |
 | DISCORD_NEWS_FORUM_ID | 論壇工具註冊 |
+| DISCORD_WEBHOOK_URL | 獨立 autonomy CLI 的 Discord webhook notifier，.env 優先於 process environment |
+| LOOM_API_URL | 同一 notifier 的 REST API callback URL；由 .env 讀取，TOML rest_api_url 優先 |
 | LOOM_HOME | ChatGPT credential store 的 root；不是所有 Loom 資料路徑的統一 override |
 
 provider keys 由 build_router 讀取；Discord 由 main.py 與 platform/discord/ 讀取；

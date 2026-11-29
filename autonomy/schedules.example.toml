@@ -27,7 +27,7 @@
 # is unchanged: both schedules and rhythm open slots keep allowed_tools
 # declarations, but only non-skill schedules KEEP scope_grants;
 # legacy_reason remains meaningful for schedules.
-# See docs/708-s2-skill-migration.md.
+# See doc/58-授權模式與技能邊界.md.
 # Install/update skills before adding references. Missing skill/allows/script
 # rejects that entry with ERROR, preserving healthy siblings. ``cron`` strings are
 # UTC (hand-convert from local time); the per-schedule ``timezone`` field is
@@ -48,8 +48,8 @@ intent        = """先 load_skill("memory-housekeeping")，依規程先量 corpu
 trust_level   = "safe"
 notify        = false
 notify_thread = 0
-# 先把 docs/examples/708-s2b/memory-housekeeping.SKILL.md 安裝至
-# skills/memory-housekeeping/SKILL.md，才加入此引用；不是空殼技能。
+# repo 已追蹤 skills/memory-housekeeping/SKILL.md，是實際技能而非空殼；
+# 測試樣本副本在 tests/fixtures/708-s2b/memory-housekeeping.SKILL.md；獨立 workspace 須先部署技能。
 skills        = ["memory-housekeeping"]
 allowed_tools = ["write_file"]
 attach_outputs = ["outputs/self_check/*-memory-corpus.md"]

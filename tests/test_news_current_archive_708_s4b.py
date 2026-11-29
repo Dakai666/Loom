@@ -352,7 +352,7 @@ async def test_news_checks_accepts_scripts_and_rejects_retired_commands():
 
 def test_migration_guide_requires_shared_learning_news_current_paths():
     """Docs must treat both shared_learning today-news paths as mandatory sync migration."""
-    guide = (REPO / "docs" / "708-s4b-cleanup.md").read_text(encoding="utf-8")
+    guide = (REPO / "tests" / "fixtures" / "708-s4b-cleanup.md").read_text(encoding="utf-8")
     # Must NOT have the old contradiction ("不改 meaning" / optional "可一併").
     assert "不改 `meaning`" not in guide
     assert "可一併把範例路徑" not in guide

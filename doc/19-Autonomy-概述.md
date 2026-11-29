@@ -11,6 +11,8 @@
 缺檔或壞 TOML 回空清單，個別錯誤技能邊界只拒絕該項。
 授權欄位由 `permission_fields.py` 與 `skill_allows.py` 解析。
 範本在 `autonomy/schedules.example.toml`。
+`notify_thread` 是 schedule／event trigger 的結果與確認投遞 thread ID，預設 0 使用 notifier 的預設通道；
+由 daemon.py 轉為 notify_thread_id 傳入 planner context，不等同 chime 的 target.id。
 
 `triggers.py` 定義 cron、event、condition，`evaluator.py` 處理觸發判斷。
 cron 是五欄 UTC；event 由具名事件與 emit 路徑觸發。
@@ -20,7 +22,9 @@ safe → EXECUTE、guarded 且 notify → NOTIFY、guarded 不 notify → EXECUT
 
 ## Schedule 範例
 
-以下節錄實裝 news-aggregator 的能力；啟用後會抓取網路並寫報告，
+news-aggregator 與 memory-housekeeping 都是 repo 追蹤的公開技能，位於 `skills/`；
+wheel 的 packages 僅含 loom，部署獨立 workspace 時仍須複製需要的技能與資源。
+以下節錄 news-aggregator 的能力；啟用後會抓取網路並寫報告，
 cron `0 1 * * *` 是 UTC 01:00，不是本地 01:00。
 
 ~~~toml
@@ -43,6 +47,17 @@ attach_outputs = ["news/current/*/*.md"]
 因此不能同回合假設已獲歸檔能力。省略 scope_grants 才沿用技能完整範圍。
 allowed_tools 不授權 run_bash，exec grant 才限制命令形狀。
 回合結束撤回本工作項目的暫時宣告及 grants。
+
+## 既有排程設定核對
+
+需要固定能力邊界的活動，可在 workspace 的 SKILL.md 宣告 allows，再用 schedule 的 `skills = [...]` 引用。
+保留舊 scope_grants、沒有 skills 的 schedule，若有非空 `legacy_reason`，載入提示為 INFO；
+沒有理由仍為 WARNING。理由只說明相容例外，不新增授權，也不能與 skills 同用。
+明列 scope_grants 只可收窄技能聯集；不要把舊 grant 追加到推導結果旁而放寬。
+
+rhythm 無 skills 是正式開放時段，其 scope_grants／legacy_reason 忽略，不能套用上述 schedule 提醒；
+有 skills 的 rhythm 才採綁定能力契約，見[節律與房間](59-節律與房間.md)。
+來源：`loom/autonomy/skill_allows.py:activity_permission_fields`、`loom/autonomy/schedules.py`。
 
 ## Chime 與 target
 
@@ -87,11 +102,26 @@ allows:
     - outputs/self_check
 ~~~
 
-這只是 SKILL.md 片段；要在活動寫 skills 引用，必須先有完整有效的 workspace 技能，
-不能假設 memory-housekeeping 是套件內建技能。
+這只是 SKILL.md 片段；完整公開技能是 `skills/memory-housekeeping/SKILL.md`。
+要在活動寫 skills 引用，部署的 workspace 必須有完整有效的技能；repo checkout 已追蹤此技能，單獨安裝 wheel 不會附帶。
 流程依序為 memory_health(view="corpus")、memory_prune(dry_run=true)，
 需要清理且在授權內才 dry_run=false，最後寫報告。
 普查存 snapshot、prune 可能刪資料；allows.write 不授權或隔離 DB 內部效果。
+
+## 竄改偵測與迴圈監督
+
+`loom/autonomy/daemon.py:_check_config_integrity` 對解析後的 schedule registry 算 hash，
+與使用者 home 下的 `.loom/schedules.hash` 比對。首次載入記錄；不同時 warning 並更新 hash，
+load_config 仍繼續執行。I/O 錯誤也 warning 後 fail-open；
+這是變動偵測與審計提示，不是阻止所有未核准變更的強制閘門。
+
+`AutonomyDaemon.start` 同時監督 evaluator、memory maintenance、dream 與 consolidation loops。
+daemon 未 stop 而個別 loop 返回、拋錯或內部取消時，記錄後依該 loop 的 backoff 重啟：
+5 秒起算、指數增加至最多 300 秒；正常存活至少 300 秒後重設失敗計數。
+不同 loop 的等待互不阻塞；stop 以共用 abort signal 取消並收尾。
+
+`_one_dream_at_a_time` 使用 consolidation.py 的 memory_rewrite_lock，
+序列化 convergent 與 distill 的記憶改寫 pass，避免同一 session connection 同時改寫。
 
 ## 執行紀錄與日常節律
 

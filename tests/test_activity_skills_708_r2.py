@@ -21,7 +21,7 @@ from tests.test_single_decision_704_s3 import _call
 
 def test_b1_documented_news_boundary_loads_with_an_unrelated_dirty_tmp(tmp_path):
     """Consume the actual migration YAML, rather than assert its spelling."""
-    guide = Path(__file__).resolve().parents[1] / "docs/708-s2-skill-migration.md"
+    guide = Path(__file__).resolve().parent / "fixtures/708-s2-skill-migration.md"
     block = re.findall(r"```yaml\n(.*?)```", guide.read_text(), re.S)[2]
     raw = yaml.safe_load(block)
     skill(tmp_path, "news-aggregator", raw["allows"]["exec"])

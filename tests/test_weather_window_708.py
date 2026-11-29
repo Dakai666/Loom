@@ -51,7 +51,7 @@ def test_local_day_summary_and_explicit_cache_write(tmp_path):
     from zoneinfo import ZoneInfo
     # The tracked replacement is installed into a scratch journey package;
     # the live module and its CLI are never imported or executed.
-    source = Path(__file__).resolve().parents[1] / "docs/examples/708-journey-weather.py"
+    source = Path(__file__).resolve().parent / "fixtures/708-journey-weather.py"
     target = tmp_path / "journey/weather.py"
     target.parent.mkdir()
     target.write_text(source.read_text())

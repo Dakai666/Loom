@@ -79,6 +79,7 @@ loom chat --resume
 
 | 主題 | 功能說明 |
 |---|---|
+| 定位與核心價值 | [Loom 總覽](doc/00-總覽.md) |
 | 完整索引 | [SUMMARY](doc/SUMMARY.md) |
 | 架構與來源位置 | [系統架構](doc/02-系統架構.md) · [目錄結構](doc/03-目錄結構.md) |
 | 工具執行與擴充 | [Harness](doc/04-Harness-概述.md) · [Tool Registry](doc/07-Tool-Registry.md) |
@@ -111,7 +112,11 @@ loom chat --resume
 
 ## Version History
 
-套件目前版本為 **0.5.2.0**，以 [pyproject.toml](pyproject.toml) 為準。
+| 版本 | 日期 | 重點 |
+|---|---|---|
+| **v0.5.2.0** | 2026-11-27 | 授權模式收斂、技能 allows 與 MCP 效果宣告化 |
+
+套件版本以 [pyproject.toml](pyproject.toml) 為準。
 重要架構變化及 PR 對照見 [精簡開發歷程](docs/DEVELOPMENT-HISTORY.md)；
 完整發布紀錄見 [GitHub Releases](https://github.com/Dakai666/Loom/releases)。
 
