@@ -1,5 +1,11 @@
 # Loom
 
+<p align="center">
+  <img src="assets/readme-hero.svg" alt="Loom — threads woven into shape" width="640"/>
+</p>
+
+> *A single thread may seem insignificant, but when many threads are precisely interwoven, they can be woven into any shape.*
+
 Loom 是以 harness 為核心的 Agent 框架：讓工具行動經過一致的授權與驗證，保留可查詢的原始經歷，並讓 Loom Agent 透過明確記憶、技能、排程與節律持續工作。CLI、Discord、HTTP API 與 MCP 共用核心能力，模型與平台可以替換。
 
 核心價值是讓行動有邊界、記憶找得到、執行過程可追查。功能現況依程式碼與 [開發者索引](doc/SUMMARY.md) 說明，不將研究稿或歷史遷移當成可用介面。
