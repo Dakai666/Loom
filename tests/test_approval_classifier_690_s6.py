@@ -825,6 +825,7 @@ class TestReviewModelFailClosed:
         warnings = _unavailable_warnings(caplog)
         assert len(warnings) == 1
         assert model in warnings[0] and "codex/" in warnings[0]
+        assert chat.model == model
 
     async def test_provider_error_never_logs_the_key(self, monkeypatch, caplog):
         import loom.core.cognition.providers as providers_mod
