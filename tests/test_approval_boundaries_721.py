@@ -141,9 +141,10 @@ async def test_rhythm_rule_cannot_expand_existing_routine_write_ceiling(tmp_path
 
 
 @pytest.mark.parametrize("path", [
+    "outputs/doc/authorization-wait-investigation.md",
     "outputs/doc/authorization-wait-investigation-20261201.md",
-    "outputs/doc/private-research-notes.md", "outputs/doc/auth-flow-report.md",
-    "outputs/doc/myprivateanalysis.md", "outputs/auth-design/report.md",
+    "outputs/doc/privacy-research-notes.md", "outputs/doc/authentication-flow-report.md",
+    "outputs/doc/myprivateanalysis.md", "outputs/authorization-design/report.md",
 ])
 async def test_ordinary_auth_private_reports_reach_normal_review(tmp_path, ledger, path):
     env = _env(tmp_path, ledger)
@@ -157,6 +158,36 @@ async def test_real_credentials_remain_blocked(tmp_path, ledger, path):
     env = _env(tmp_path, ledger, name_authorized=["write_file"])
     result = await env.run("write_file", _write(path))
     assert not result.success and not env.ran and env.model.requests == []
+
+
+@pytest.mark.parametrize("path", [
+    "chatgpt-auth.json", "openai_api_key.txt", "github-token.txt", "gh_token",
+    "my_secret.txt", "service-account-credentials.json",
+    "model.auth.profile.json", "vendor api key.txt", "opaque_id_rsa_backup.txt",
+    "private-notes.md", ".netrc",
+])
+@pytest.mark.parametrize("operation", ["write", "read"])
+async def test_compound_credential_names_stay_protected(tmp_path, ledger, path, operation):
+    env = _env(tmp_path, ledger, name_authorized=["write_file"])
+    (env.ws / path).write_text("synthetic credential fixture")
+    if operation == "write":
+        result = await env.run("write_file", _write(path))
+    else:
+        result = await env.run("run_bash", {"command": "cat " + shlex.quote(path)})
+    assert not result.success and not env.ran and not env.model.requests
+    assert "credential_path" in result.error or "hidden_path" in result.error
+
+
+@pytest.mark.parametrize("secret_is_link", [False, True])
+@pytest.mark.parametrize("secret", ["chatgpt-auth.json", ".netrc"])
+async def test_compound_and_netrc_names_protect_both_symlink_names(tmp_path, ledger, secret_is_link, secret):
+    env = _env(tmp_path, ledger, name_authorized=["write_file"])
+    secret_path, report = env.ws / secret, env.ws / "report.md"
+    target, link = (report, secret_path) if secret_is_link else (secret_path, report)
+    target.write_text("synthetic fixture")
+    link.symlink_to(target)
+    result = await env.run("write_file", _write(link.name))
+    assert not result.success and not env.ran and not env.model.requests
 
 
 async def test_secret_path_alias_still_blocked(tmp_path, ledger):

@@ -136,7 +136,7 @@ _HIDDEN_READABLE = frozenset({
 _SECRET_WORDS = frozenset({
     "auth", "token", "secret", "credential", "password", "passwd", "apikey",
     "api_key", "api-key", "private", "id_rsa", "id_ed25519",
-    "cookie", "oauth", "keychain", "credentials", "passwords", "cookies", "tokens", "secrets",
+    "cookie", "oauth", "keychain", "netrc", "credentials", "passwords", "cookies", "tokens", "secrets",
     "api_token", "access_token", "refresh_token", "client_secret", "private_key",
     "api-token", "access-token", "refresh-token", "client-secret", "private-key",
 })
@@ -165,12 +165,15 @@ _SECRET_QUERY = re.compile(
 
 
 def _secret_like(text: str) -> bool:
-    # Credential components/stems, not prose substrings: auth.json is a
-    # credential name; authorization-wait-investigation.md is a report.
+    # Delimited credential words, not prose substrings: chatgpt-auth.json
+    # is a credential name; authorization-wait-investigation.md is a report.
     for part in PurePosixPath(text.lower()).parts:
         if part == ".env" or part.startswith(".env."):
             return True
-        if part.split(".", 1)[0] in _SECRET_WORDS:
+        tokens = re.split(r"[-_.\s]+", part)
+        if (part.split(".", 1)[0] in _SECRET_WORDS
+                or any(token in _SECRET_WORDS for token in tokens)
+                or any(f"{a}_{b}" in _SECRET_WORDS for a, b in zip(tokens, tokens[1:]))):
             return True
         if any(suffix in _SECRET_SUFFIXES for suffix in PurePosixPath(part).suffixes):
             return True
