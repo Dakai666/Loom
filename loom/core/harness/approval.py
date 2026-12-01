@@ -13,7 +13,7 @@ Two layers:
    contents or queries, anything outside the workspace, shell that writes,
    deletes, posts or sends or runs a program the rules do not know (#690
    S6b), and a turn with no runtime-given intent. ``ALLOW`` passes clearly
-   safe categories: Loom Agent's journal and daily weave (Q2), shell whose
+   safe categories: Loom Agent's journal, daily weave and personal rhythm (Q2), shell whose
    every part only reads inside the workspace (S6b), and ``gh`` reads
    (S6c). ``REVIEW`` is left for workspace document writes, public search
    (MCP included) and other shell network reads (plain http(s) GET
@@ -133,11 +133,15 @@ def _refuse(reason: str) -> RuleDecision:
 _HIDDEN_READABLE = frozenset({
     ".github", ".gitignore", ".gitattributes", ".editorconfig", ".vscode", ".devcontainer",
 })
-_SECRET_WORDS = (
+_SECRET_WORDS = frozenset({
     "auth", "token", "secret", "credential", "password", "passwd", "apikey",
-    "api_key", "api-key", "private", "id_rsa", "id_ed25519", ".pem", ".key",
-    ".env", "cookie", "oauth", "keychain", ".db", ".sqlite",
-)
+    "api_key", "api-key", "private", "id_rsa", "id_ed25519",
+    "cookie", "oauth", "keychain", "netrc", "credentials", "passwords", "cookies", "tokens", "secrets",
+    "api_token", "access_token", "refresh_token", "client_secret", "private_key",
+    "api-token", "access-token", "refresh-token", "client-secret", "private-key",
+})
+_SECRET_SUFFIXES = frozenset({".pem", ".key", ".db", ".sqlite", ".db-wal", ".db-shm",
+                              ".sqlite-wal", ".sqlite-shm"})
 _DOC_SUFFIXES = frozenset({".md", ".markdown", ".txt", ".rst", ".csv"})
 # Documents that steer an agent's behaviour are control, not content.
 # SKILL.md carries precondition_checks and tells the agent how to use tools.
@@ -148,6 +152,7 @@ _PERSONAL_CONTENT = (
     PurePosixPath("autonomy/circadian/daily_weave"),
     PurePosixPath("autonomy/circadian/daily_weave.md"),
 )
+_PERSONAL_RHYTHM = PurePosixPath("autonomy/circadian/rhythm.toml")
 # Globs, brace and tilde expansion let bash reach files the literal token
 # does not name (hidden, home, or one whose content was never checked).
 _EXPANSION_CHARS = frozenset("*?{}[]~")
@@ -160,8 +165,19 @@ _SECRET_QUERY = re.compile(
 
 
 def _secret_like(text: str) -> bool:
-    low = text.lower()
-    return any(w in low for w in _SECRET_WORDS)
+    # Delimited credential words, not prose substrings: chatgpt-auth.json
+    # is a credential name; authorization-wait-investigation.md is a report.
+    for part in PurePosixPath(text.lower()).parts:
+        if part == ".env" or part.startswith(".env."):
+            return True
+        tokens = re.split(r"[-_.\s]+", part)
+        if (part.split(".", 1)[0] in _SECRET_WORDS
+                or any(token in _SECRET_WORDS for token in tokens)
+                or any(f"{a}_{b}" in _SECRET_WORDS for a, b in zip(tokens, tokens[1:]))):
+            return True
+        if any(suffix in _SECRET_SUFFIXES for suffix in PurePosixPath(part).suffixes):
+            return True
+    return False
 
 
 def _workspace_relative(raw: str, workspace: Path) -> PurePosixPath | None:
@@ -191,11 +207,20 @@ def _location_refusal(raw: str, workspace: Path, *, allow: tuple[str, ...] = (),
     hidden = [part.lower() for part in rel.parts if part.startswith(".")]
     if hidden and not (hidden_ok and all(part in _HIDDEN_READABLE for part in hidden)):
         return "hidden_path"
-    name = str(rel).lower()
-    for word in allow:
-        name = name.replace(word, "")
-    if _secret_like(name):
-        return "credential_path"
+    # Check both names: resolving a credential-named symlink to an ordinary
+    # document must not hide the credential path (nor the reverse).
+    lexical = Path(raw) if Path(raw).is_absolute() else workspace.resolve() / raw
+    names = [str(rel)]
+    try:
+        names.append(str(lexical.relative_to(workspace.resolve())))
+    except ValueError:
+        pass  # an alternate workspace spelling; the resolved name is checked
+    for name in names:
+        name = name.lower()
+        for word in allow:
+            name = name.replace(word, "")
+        if _secret_like(name):
+            return "credential_path"
     return None
 
 
@@ -222,6 +247,26 @@ def _holds_secret(raw: str, workspace: Path) -> bool:
     return _redact_secrets(text) != text
 
 
+def _personal_rhythm(raw: str, workspace: Path) -> bool:
+    """Only the canonical personal rhythm, without aliases or redirection.
+
+    Both the literal workspace path and its resolved target must agree: a
+    symlink at rhythm.toml must never exempt a policy file elsewhere.
+    """
+    ws = workspace.resolve()
+    target = ws / raw
+    expected = ws / _PERSONAL_RHYTHM
+    return target == expected and target.resolve() == expected
+
+
+def _policy_path(raw: str, workspace: Path) -> bool:
+    if _personal_rhythm(raw, workspace):
+        return False
+    rel = _workspace_relative(raw, workspace)
+    return (PurePosixPath(raw).suffix.lower() in _POLICY_SUFFIXES
+            or (rel is not None and rel.suffix.lower() in _POLICY_SUFFIXES))
+
+
 def _write_rule(call: Any, workspace: Path) -> RuleDecision:
     raw = call.args.get("path")
     if not isinstance(raw, str) or not raw.strip():
@@ -230,6 +275,8 @@ def _write_rule(call: Any, workspace: Path) -> RuleDecision:
         return _refuse(refusal)
     rel = _workspace_relative(raw, workspace)
     assert rel is not None
+    if _personal_rhythm(raw, workspace):
+        return RuleDecision(RuleOutcome.ALLOW, "personal_content")
     if rel.name.lower() in _CONTROL_NAMES or rel.suffix.lower() not in _DOC_SUFFIXES:
         return _refuse("control_file")
     if any(rel == p or rel.is_relative_to(p) for p in _PERSONAL_CONTENT):
@@ -1416,19 +1463,22 @@ _POLICY_SUFFIXES = frozenset({".toml"})
 def _path_like(text: str, cwd: Path) -> bool:
     if "://" in text:
         return False
+    # The bounded, exception-safe probe also handles long inline gh bodies.
     return ("/" in text or text.startswith((".", "~"))
-            or (cwd / text).exists())
+            or _exists_in(cwd, text))
 
 
 _KEY_VALUE = re.compile(r"-{0,2}[A-Za-z_][\w-]*=(.*)", re.ASCII)
 
 
-def _hard_word(word: Word, cwd: Path, workspace: Path | None = None) -> str | None:
+def _hard_word(word: Word, cwd: Path, workspace: Path | None = None, *,
+               path_required: bool = False) -> str | None:
     """The hard guardrail a word crosses when bash opens it as a path:
     outside the workspace, a hidden or credential path, a policy file, a
     skill's guard, or a file whose content looks like a credential. A
     ``key=value`` word (``--out=/x``, ``dd of=/x``) is checked for its
-    value too."""
+    value too. ``path_required`` is for redirections, which open even a
+    nonexistent bare filename; ordinary arguments may just be prose."""
     if word.expands:
         return "path_expansion"
     texts = [word.text]
@@ -1437,7 +1487,7 @@ def _hard_word(word: Word, cwd: Path, workspace: Path | None = None) -> str | No
             return "path_expansion"  # bash expands ~ after "=" as well
         texts = [m.group(1)] if word.text.startswith("-") else [word.text, m.group(1)]
     for text in texts:
-        if not text or not _path_like(text, cwd):
+        if not text or not (path_required or _path_like(text, cwd)):
             continue
         targets = [text]
         if word.glob:
@@ -1446,7 +1496,9 @@ def _hard_word(word: Word, cwd: Path, workspace: Path | None = None) -> str | No
         for target in targets:
             if refusal := _location_refusal(target, cwd, hidden_ok=True):
                 return refusal
-            if PurePosixPath(target).suffix.lower() in _POLICY_SUFFIXES:
+            policy_ws = workspace if workspace is not None else cwd
+            absolute = str(cwd / target)
+            if _policy_path(absolute, policy_ws):
                 return "policy_file"
             if workspace is not None and (rel := _workspace_relative(
                     target if Path(target).is_absolute() else str(cwd / target), workspace)):
@@ -1536,7 +1588,7 @@ def protected_write_target(rel: PurePosixPath, workspace: Path) -> str | None:
     at load (#714 B4); the write itself still meets ``hard_boundary``."""
     if refusal := _location_refusal(str(rel), workspace):
         return refusal
-    if rel.suffix.lower() in _POLICY_SUFFIXES:
+    if _policy_path(str(rel), workspace):
         return "policy_file"
     if rel.name.lower() in _CONTROL_NAMES:
         return "control_file"
@@ -1567,7 +1619,9 @@ def _shell_hard(command: str, workspace: Path) -> str | None:
             return "credential_content"
         for op, target in seg.redirects:
             if target is not None and target.text != "/dev/null":
-                if reason := _hard_word(target, cwd, workspace):
+                # A redirection opens a path even when its bare filename
+                # does not exist yet. Ordinary script arguments may be prose.
+                if reason := _hard_word(target, cwd, workspace, path_required=True):
                     return reason
         if not seg.words:
             continue
@@ -1739,7 +1793,7 @@ def hard_boundary(
             return "no_path"
         if refusal := _path_refusal(raw, workspace):
             return refusal
-        if PurePosixPath(raw).suffix.lower() in _POLICY_SUFFIXES:
+        if _policy_path(raw, workspace):
             return "policy_file"
         content = call.args.get("content")
         if isinstance(content, str) and _redact_secrets(content) != content:

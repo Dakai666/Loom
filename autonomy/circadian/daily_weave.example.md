@@ -1,13 +1,15 @@
-# 今日織程 — example (Loom Agent)
+# 今日織程
 
 > 這份檔案回答「今天這一天長什麼樣」。穩定的骨架住在 `rhythm.toml`（每個
 > phase 為何存在）；這裡放會變的內容。
+> 這是範例。H1 固定為「今日織程」、不帶日期；**計畫日期只由 Program 段承載**。
+> 晚間收織是在規劃明天，因此 Program 的計畫日可以是翌日，與本次修改日期不同。
 
 **投遞模型：兩層。** H2 標題決定一個區段送到哪裡：
 
 | H2 標題 | 這是 | 何時送到 |
 |---------|------|---------|
-| **不是** anchor.name（`## 今日 Program`、`## 長線事項`…） | **全局層**——整天的背景 | dawn chime，一次送完，heading 原樣帶著 |
+| **不是** anchor.name（`## Program`、`## 長線事項`…） | **全局層**——整天的背景 | dawn chime，一次送完，heading 原樣帶著 |
 | **是** anchor.name（`## dawn`、`## curiosity`…） | **phase 層**——那一段要做什麼 | 該 phase 自己的 chime |
 
 anchor.name 從 `rhythm.toml` 來（`dawn`、`shared_learning`、`pet`、
@@ -19,8 +21,9 @@ anchor.name 從 `rhythm.toml` 來（`dawn`、`shared_learning`、`pet`、
    heading 本身承載語義，會原樣送進 chime，取一個讀得懂的名字。
 2. **全局層只在 dawn 送。** 其他 phase 是環境訊號觸發的，那時需要的是「這一段
    怎麼走」；一天的形狀在 dawn 就建立好了，下午再收一次完整長線事項是干擾。
-3. **第一個 H2 之前的內容（prelude）不會進任何 chime。** 那裡放給人看的 header
-   和 `date:`，要讓 agent 讀到的東西一律放進 H2 區段。
+3. **第一個 H2 之前的內容（prelude）不會進任何 chime。** H1 使用固定的「今日織程」，
+   不另放日期或 `date:`；計畫日與要讓 agent 讀到的內容一律放進 H2 區段。
+   `weave_revise` 保留使用者的 prelude，不會自動解析或改寫其中的日期。
 4. **這份檔只放一天。** 想留前一天的版本，另存到 `daily_weave/<date>.md`，
    不要疊在這裡。同一個 H2 標題出現兩次時，該段不會進任何 chime（dawn 會
    提醒），`weave_revise` 也會拒絕修改——疊起來的檔沒有「哪份才是今天」的答案。
@@ -28,14 +31,13 @@ anchor.name 從 `rhythm.toml` 來（`dawn`、`shared_learning`、`pet`、
 `weave_revise` 工具以 H2 標題為單位增刪改，audit trail 進
 `proposals/applied/`。
 
-date: YYYY-MM-DD
-
 ---
 
-## 今日 Program
+## Program
 
-> 今天：**🔄 默認日**（替換成實際選擇）
-> 原因：簡單一句，為什麼今天選這個 program。
+> 計畫日：**YYYY-MM-DD**（晚間收織填翌日；這裡是計畫日期的權威來源）
+> 選擇：**🔄 默認日**（替換成實際選擇）
+> 原因：簡單一句，為什麼為這一天選這個 program。
 
 選擇參考：
 - 🌿 輕日 — 存在感低，少產出
