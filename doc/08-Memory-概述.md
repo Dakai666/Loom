@@ -36,8 +36,8 @@ contradictions_found、resolution 才是寫入結果。
 `contradiction.py` 決定保留／取代／supersede。
 admission 包含資訊量、重複檢查及可用時的 embedding 相似度，不把 rank 或 cosine 當真實性證明。
 
-`lifecycle.py` 使用 domain、temporal、source 與存取狀態計算有效 confidence。
-維護可以先封存，再於符合條件時刪除；不是所有資料都套同一個固定 TTL。
+`lifecycle.py` 使用 domain、temporal、source 與 `updated_at` 計算有效 confidence；召回仍記錄 `last_accessed_at`，但讀取不延長保留期限。
+維護先刪除符合條件的既有封存列，再降級；本輪新封存列最早下一輪才可刪除，且不重設 `updated_at`。不是所有資料都套同一個固定 TTL。
 `[memory.lifecycle]` 控制 daemon sweep；`[memory.governance]` 調整 admission 與 decay 閾值。
 鍵的來源與範例見[設定](37-loom-toml-參考.md)。
 
