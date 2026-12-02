@@ -124,7 +124,7 @@ class TestDreamingHalfLife:
                               updated_at=then)
         assert dream.effective_confidence() < other.effective_confidence()
 
-    async def test_lifecycle_demotes_unused_dream_but_not_session_fact(
+    async def test_lifecycle_demotes_old_dream_even_when_read_but_not_session_fact(
         self, db_conn, semantic,
     ):
         await _insert(db_conn, "rel:old dream::enables", source="dreaming", age_days=70)
@@ -134,11 +134,11 @@ class TestDreamingHalfLife:
 
         result = await MemoryLifecycle(db_conn).run()
 
-        assert result.semantic_archived == 1
+        assert result.semantic_archived == 2
         assert (await semantic.get("rel:old dream::enables")).temporal == TEMPORAL_ARCHIVED
         assert (await semantic.get("session:old")).temporal == TEMPORAL_RECENT
-        # Recalled yesterday → clock reset → kept.
-        assert (await semantic.get("rel:used dream::enables")).temporal == TEMPORAL_RECENT
+        # Reading yesterday does not renew the 21-day dreaming clock.
+        assert (await semantic.get("rel:used dream::enables")).temporal == TEMPORAL_ARCHIVED
 
 
 # ── lifecycle deletes only behind a snapshot ──────────────────────────────

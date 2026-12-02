@@ -15,11 +15,10 @@ State transitions per cycle (single threshold, two-stage):
   4. ``temporal == 'ephemeral'`` → not handled here; session compressor expires them
 
 Step 1 runs first so a row newly-demoted in step 2 doesn't get deleted in
-the same cycle — its archived life starts fresh next pass.
+the same cycle. Demotion does not reset its update timestamp.
 
-``last_accessed_at`` (set by :meth:`MemorySearch.mark_accessed` on every
-recall hit) is the time anchor when more recent than ``updated_at``, so a
-fact still in active use never decays — N1 from PR #303 review.
+Only ``updated_at`` anchors decay. ``last_accessed_at`` still records recall
+hits, but reading a fact supplies no new evidence and does not renew its life.
 
 Reference: outputs/doc/memory_ontology_draft_2026-05-03.md §3
 """
@@ -83,8 +82,8 @@ _HALF_LIFE_TABLE: dict[tuple[str, str], float] = {
 _FALLBACK_HALF_LIFE = 90.0
 
 
-# Dream output is a hypothesis, not a settled fact (#613): unless a recall
-# keeps resetting its clock, a dreaming-sourced row should flow out through
+# Dream output is a hypothesis, not a settled fact (#613): without updates,
+# a dreaming-sourced row should flow out through
 # the normal archive → delete path in weeks, not the 90d+ of the table.
 DREAMING_HALF_LIFE_DAYS = 21.0
 
@@ -124,19 +123,16 @@ def effective_confidence(
 ) -> float:
     """Time-decayed confidence using the (domain, temporal) half-life.
 
-    The decay clock starts from ``max(updated_at, last_accessed_at)`` —
-    a fact that's been recalled recently doesn't decay even if it hasn't
-    been re-written. Returns at least 0.01 so a fully-decayed fact stays
+    The decay clock starts from ``updated_at``. ``last_accessed_at`` remains
+    accepted for caller compatibility and access history, but cannot renew
+    confidence. Returns at least 0.01 so a fully-decayed fact stays
     visible to audits. ``now`` defaults to the wall clock; the corpus census
     passes its own so a snapshot is computed at one instant (#587).
     """
     half = half_life_for(domain, temporal, source)
     if half == math.inf:
         return confidence
-    anchor = updated_at
-    if last_accessed_at is not None and last_accessed_at > anchor:
-        anchor = last_accessed_at
-    days = ((now or datetime.now(UTC)) - anchor).total_seconds() / 86400.0
+    days = ((now or datetime.now(UTC)) - updated_at).total_seconds() / 86400.0
     decayed = confidence * _decay_factor(half, days)
     return max(0.01, round(decayed, 4))
 
@@ -246,8 +242,8 @@ class MemoryLifecycle:
         # Order matters: deletes (already-archived rows still decayed)
         # run BEFORE demotes (recent rows newly below threshold). This
         # prevents a row from being demoted-then-deleted in the same pass —
-        # newly-demoted rows get a fresh archived-state half-life window
-        # to be re-accessed before the next cycle considers them again.
+        # newly-demoted rows survive this pass; the next pass uses their
+        # unchanged updated_at with the archived half-life.
         sem_e, sem_d = await self._process_table_delete(
             "semantic_entries", dry_run=dry_run,
         )

@@ -2,7 +2,7 @@
 Tests for Memory Lifecycle (issue #281 P2):
 
   - half_life_for / effective_confidence — pure-function math
-  - last_accessed_at refresh keeps a fact alive even when stale
+  - recall records access without renewing a stale fact's decay clock
   - State transitions: recent → archived → deleted (two-stage)
   - Milestone facts never decay (except knowledge / 365d)
   - Relational decay covers all sources (fixes #299)
@@ -115,20 +115,21 @@ class TestEffectiveConfidence:
         )
         assert eff == 0.8  # half-life is inf — no decay applied
 
-    def test_last_accessed_keeps_fact_alive(self):
-        old = datetime.now(UTC) - timedelta(days=200)
-        recent_access = datetime.now(UTC) - timedelta(days=5)
+    def test_last_accessed_does_not_renew_confidence(self):
+        now = datetime(2026, 12, 2, tzinfo=UTC)
+        old = now - timedelta(days=360)
+        recent_access = now - timedelta(days=5)
         eff_with_access = effective_confidence(
             confidence=1.0, updated_at=old, last_accessed_at=recent_access,
             domain=DOMAIN_PROJECT, temporal=TEMPORAL_RECENT,
+            now=now,
         )
         eff_without_access = effective_confidence(
             confidence=1.0, updated_at=old, last_accessed_at=None,
             domain=DOMAIN_PROJECT, temporal=TEMPORAL_RECENT,
+            now=now,
         )
-        assert eff_with_access > eff_without_access
-        assert eff_with_access > 0.95  # recent access → ~no decay
-        assert eff_without_access < 0.3  # 200d on 90d half-life → much decay
+        assert eff_with_access == eff_without_access == 0.0625
 
     def test_floor_is_001(self):
         ancient = datetime.now(UTC) - timedelta(days=100_000)
@@ -144,6 +145,61 @@ class TestEffectiveConfidence:
 # ---------------------------------------------------------------------------
 
 class TestSemanticTransitions:
+    @pytest.mark.parametrize("entrypoint", ["lifecycle", "prune"])
+    async def test_repeated_reads_do_not_prevent_two_stage_retirement(
+        self, db_conn, memories, entrypoint,
+    ):
+        """Real access writes must not rescue old recent or archived rows.
+
+        Also catches deleting new demotions in the same pass, changing the
+        dreaming cap, or treating every milestone as immortal.
+        """
+        semantic, *_ = memories
+        now = datetime.now(UTC)
+        cases = [
+            ("recent", "manual", DOMAIN_PROJECT, TEMPORAL_RECENT, 400),
+            ("archived", "manual", DOMAIN_KNOWLEDGE, TEMPORAL_ARCHIVED, 100),
+            ("dream", "dreaming", DOMAIN_SELF, TEMPORAL_MILESTONE, 100),
+            ("external", "manual", DOMAIN_KNOWLEDGE, TEMPORAL_MILESTONE, 1500),
+            ("anchor", "manual", DOMAIN_SELF, TEMPORAL_MILESTONE, 10000),
+            ("fresh", "manual", DOMAIN_PROJECT, TEMPORAL_RECENT, 1),
+        ]
+        for key, source, domain, temporal, days in cases:
+            await semantic.upsert(SemanticEntry(
+                key=key, value="isolated fixture", confidence=1.0,
+                source=source, domain=domain, temporal=temporal,
+            ))
+            await db_conn.execute(
+                "UPDATE semantic_entries SET updated_at = ? WHERE key = ?",
+                ((now - timedelta(days=days)).isoformat(), key),
+            )
+        await db_conn.commit()
+        keys = [c[0] for c in cases]
+        for _ in range(3):
+            await semantic.mark_accessed(keys)
+        before = await semantic.get("recent")
+        assert before.last_accessed_at > before.updated_at
+
+        async def cycle():
+            if entrypoint == "prune":
+                result = await semantic.prune_decayed()
+                return result["archived"], result["deleted"]
+            result = await MemoryLifecycle(db_conn).run()
+            return result.semantic_archived, result.semantic_deleted
+
+        assert await cycle() == (3, 1)
+        assert await semantic.get("archived") is None
+        for key in ("recent", "dream", "external"):
+            assert (await semantic.get(key)).temporal == TEMPORAL_ARCHIVED
+        after = await semantic.get("recent")
+        assert (after.updated_at, after.last_accessed_at) == (
+            before.updated_at, before.last_accessed_at,
+        )
+        await semantic.mark_accessed(keys)
+        assert await cycle() == (0, 3)
+        assert (await semantic.get("anchor")).temporal == TEMPORAL_MILESTONE
+        assert (await semantic.get("fresh")).temporal == TEMPORAL_RECENT
+
     @pytest.mark.asyncio
     async def test_fresh_recent_row_untouched(self, db_conn, memories):
         semantic, *_ = memories
