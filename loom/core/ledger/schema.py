@@ -231,7 +231,7 @@ class TriggerFirePayload:
 
     Times are UTC epochs. ``started_at`` / ``ended_at`` are None when the
     fire never ran (``outcome="missed"``). ``reason`` explains missed,
-    skipped and failed outcomes. An ``evaluator_gap`` miss covers a span:
+    skipped, partial and failed outcomes. An ``evaluator_gap`` miss covers a span:
     ``fired_at`` is its first due minute, ``missed_through`` its last, and
     ``missed_count`` how many due minutes it holds.
     """

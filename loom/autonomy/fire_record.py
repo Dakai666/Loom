@@ -33,6 +33,7 @@ DAEMON_TURN_ID = "system:autonomy"
 
 class FireOutcome(StrEnum):
     COMPLETED = "completed"   # the reaction ran to its end
+    PARTIAL = "partial"       # ran to its end, but a tool call failed (#728)
     FAILED = "failed"         # the reaction raised; reason is the exception type
     CANCELLED = "cancelled"   # cancelled from inside the reaction
     SKIPPED = "skipped"       # ran and chose not to act; reason says why
@@ -49,7 +50,7 @@ class RunResult:
     reason: str | None = None
 
     def __post_init__(self) -> None:
-        if self.outcome in (FireOutcome.MISSED, FireOutcome.SKIPPED) and not self.reason:
+        if self.outcome in (FireOutcome.MISSED, FireOutcome.SKIPPED, FireOutcome.PARTIAL) and not self.reason:
             raise ValueError(f"{self.outcome} needs a reason")
 
 

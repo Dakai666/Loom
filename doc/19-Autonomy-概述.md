@@ -125,7 +125,8 @@ daemon 未 stop 而個別 loop 返回、拋錯或內部取消時，記錄後依�
 
 ## 執行紀錄與日常節律
 
-`history.py` 的 trigger_history 負責重啟去重；`fire_record.py` 另寫 trigger_fire ledger outcome，區分 completed、failed、cancelled、skipped、spawned、delivered 與 missed；
+`history.py` 的 trigger_history 負責重啟去重；`fire_record.py` 另寫 trigger_fire ledger outcome，區分 completed、partial、failed、cancelled、skipped、spawned、delivered 與 missed；
+turn 正常結束但有工具呼叫失敗（例如技能腳本 exit 1）記為 partial，reason 列出失敗的工具（`tool_failed:run_bash`）；
 不能把 daemon 重啟解讀為所有錯過工作都會無條件重播。
 `attach_outputs` 以 workspace-relative glob 選擇這輪更新的產物，交由 notifier 投遞。
 

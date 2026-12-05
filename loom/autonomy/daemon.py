@@ -36,7 +36,7 @@ from loom.autonomy.maintenance import (
 from loom.autonomy.planner import ActionPlanner, PlannedAction, ActionDecision
 from loom.autonomy.triggers import CronTrigger, EventTrigger, ConditionTrigger
 from loom.autonomy.schedules import DEFAULT_SCHEDULES_PATH, load_schedules
-from loom.core.events import TurnDropped
+from loom.core.events import ToolEnd, TurnDropped
 from loom.core.infra import AbortController, wait_aborted
 from loom.notify.confirm import ConfirmFlow
 from loom.notify.router import NotificationRouter
@@ -502,6 +502,7 @@ class AutonomyDaemon:
         try:
             output_chunks: list[str] = []
             drops: list[TurnDropped] = []
+            failed_tools: dict[str, int] = {}
             async for event in self._session.stream_turn(
                 plan.prompt,
                 abort_signal=self._abort.signal,
@@ -516,6 +517,11 @@ class AutonomyDaemon:
                 # sensitive_image_stripped is a self-heal, not a failure.
                 if isinstance(event, TurnDropped) and event.stop_reason != "sensitive_image_stripped":
                     drops.append(event)
+                # #728: a skill script that exited 1 ends in a clean turn;
+                # the model's reply alone cannot tell the record it failed.
+                # An unattended skip has its own notice (#668 S1).
+                if isinstance(event, ToolEnd) and not event.success and not event.unattended_skip:
+                    failed_tools[event.name] = failed_tools.get(event.name, 0) + 1
                 # ActionStateChange / ActionRolledBack events are silently
                 # consumed — daemon doesn't need lifecycle visualization.
 
@@ -539,6 +545,15 @@ class AutonomyDaemon:
                     trigger_name=plan.trigger_name,
                     thread_id=plan.context.get("notify_thread_id", 0),
                 ))
+            elif failed_tools:
+                reason = "tool_failed:" + ",".join(
+                    name if n == 1 else f"{name}×{n}" for name, n in failed_tools.items()
+                )
+                logger.warning(
+                    "[autonomy] trigger=%s — partial (%d chars): %s",
+                    plan.trigger_name, len(response), reason,
+                )
+                result = RunResult(FireOutcome.PARTIAL, reason)
             else:
                 logger.info("[autonomy] trigger=%s — completed (%d chars)", plan.trigger_name, len(response))
 
