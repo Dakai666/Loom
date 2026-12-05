@@ -38,6 +38,7 @@ from loom.core.harness.middleware import ToolCall, ToolResult, VerifierResult
 from loom.core.harness.permissions import ToolCapability, TrustLevel
 from loom.core.harness.paths import file_digest, resolve_workspace_path
 from loom.core.harness.scope import ScopeRequirement, ScopeRequest, simple_argv
+from loom.core.infra.child_env import child_env
 from loom.core.timezone import user_zone
 from loom.core.security.self_termination_guard import SelfTerminationGuard
 from loom.core.security.command_scanner import CommandScanner
@@ -933,11 +934,13 @@ def make_run_bash_tool(
                 wrapped, _ = _maybe_wrap(shlex.join(argv), call)
                 proc = await asyncio.create_subprocess_shell(
                     wrapped, stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT, cwd=cwd, start_new_session=True)
+                    stderr=asyncio.subprocess.STDOUT, cwd=cwd, start_new_session=True,
+                    env=child_env())
             else:
                 proc = await asyncio.create_subprocess_exec(
                     *argv, stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT, cwd=cwd, start_new_session=True)
+                    stderr=asyncio.subprocess.STDOUT, cwd=cwd, start_new_session=True,
+                    env=child_env())
         except (OSError, PermissionError, ValueError) as exc:
             return ToolResult(call_id=call.id, tool_name=call.tool_name,
                               success=False, error=str(exc))
@@ -1074,6 +1077,7 @@ def make_run_bash_tool(
                 stderr=asyncio.subprocess.STDOUT,
                 cwd=cwd,
                 start_new_session=True,
+                env=child_env(),  # #728: python3 is Loom's interpreter
             )
             try:
                 try:
@@ -1185,6 +1189,7 @@ async def _run_bash_job(
             stderr=asyncio.subprocess.STDOUT,
             cwd=cwd,
             start_new_session=True,  # Issue #312: see _run_bash for rationale
+            env=child_env(),  # #728
         )
         try:
             try:

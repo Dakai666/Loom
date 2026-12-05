@@ -56,3 +56,10 @@ merged_with_profile；tools.py 的 _profile_authorized_for_call、_maybe_wrap。
 CommandScanner 是 pattern 訊號，allows.exec 是命令形狀邊界；
 腳本內部效果要靠可信程式與實際 OS 限制管理。
 見[Security](45b-Security-Module.md)與[授權模式](58-授權模式與技能邊界.md)。
+
+## 子行程環境
+
+run_bash（同步、async job、委派的 gh argv）與房間家具命令都以 `loom/core/infra/child_env.py` 的 `child_env()` 啟動：
+Loom 所在環境的 `bin`（`sys.prefix/bin`）排在 PATH 最前，在 venv 內另設 `VIRTUAL_ENV` 指向它。
+因此技能腳本的 `python3` 一律是 Loom 自己的直譯器，不論 daemon 從哪個 shell、有沒有 activate 啟動（#728）。
+技能腳本不需自行調整 `sys.path`。

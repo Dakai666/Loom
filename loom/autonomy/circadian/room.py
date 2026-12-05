@@ -380,10 +380,13 @@ async def run_furniture(
     convention as ``rhythm.toml`` commands). Any failure — not found,
     non-zero exit, timeout, oversized output — yields no signals (logged)."""
     try:
+        from loom.core.infra.child_env import child_env
+
         proc = await asyncio.create_subprocess_exec(
             *furniture.command,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env=child_env(),  # #728: python3 is Loom's interpreter
         )
     except OSError as exc:
         logger.warning("[room] %s command failed to start: %s", furniture.name, exc)
