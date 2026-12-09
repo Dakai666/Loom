@@ -56,22 +56,53 @@ def _hash_path_for(skill_dir: Path, module_name: str) -> Path:
     return _HASH_DIR / f"{skill_dir.name}_{module_name}.sha256"
 
 
+def _record_file(resolved: Path, key: str) -> Path:
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+    return _HASH_DIR / f"{resolved.parent.name}_{resolved.stem}.{digest}.sha256"
+
+
 def _record_path(module_path: Path) -> Path:
-    """The trust record for one module, keyed by its resolved absolute path
-    (#700): a same-name copy elsewhere has a record of its own."""
+    """The trust record for one module. Under a skill root it is keyed by
+    root and path inside it (#702 S1), so moving the agent workspace or the
+    checkout keeps DK's trust; elsewhere by the resolved absolute path. A
+    same-name copy in another root or place has a record of its own (#700)."""
+    from loom.core.agent_workspace import skill_trust_key
+
     resolved = module_path.resolve()
-    key = hashlib.sha256(str(resolved).encode("utf-8")).hexdigest()[:16]
-    return _HASH_DIR / f"{resolved.parent.name}_{resolved.stem}.{key}.sha256"
+    return _record_file(resolved, skill_trust_key(resolved) or str(resolved))
+
+
+def _absolute_record_path(module_path: Path) -> Path:
+    """The #700-era record, keyed by the resolved absolute path. Read to
+    migrate: the first load copies a matching one to :func:`_record_path`."""
+    resolved = module_path.resolve()
+    return _record_file(resolved, str(resolved))
 
 
 def _trust_record(module_path: Path) -> Path | None:
     """The record that holds *module_path*'s trusted hash: its own, else the
-    legacy one, else None (never loaded)."""
-    record = _record_path(module_path)
-    if record.is_file():
-        return record
-    legacy = _hash_path_for(module_path.parent, module_path.stem)
-    return legacy if legacy.is_file() else None
+    absolute-path one, else the legacy one, else None (never loaded)."""
+    for record in (_record_path(module_path), _absolute_record_path(module_path),
+                   _hash_path_for(module_path.parent, module_path.stem)):
+        if record.is_file():
+            return record
+    return None
+
+
+def carry_trust(old_module: Path, new_module: Path) -> bool:
+    """Copy *old_module*'s trust record to where *new_module* looks for it,
+    for a move that changes the skill root (repo -> agent workspace).
+    Records are keyed by location, so this works before or after the files
+    move. Returns whether a record was carried; the hash must still match
+    the moved bytes when the module loads."""
+    record = _trust_record(old_module)
+    if record is None:
+        return False
+    target = _record_path(new_module)
+    if target != record:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(record.read_text())
+    return True
 
 
 def _verify_or_record_hash(module_path: Path, skill_dir: Path, module_name: str) -> bool:

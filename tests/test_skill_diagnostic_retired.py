@@ -44,6 +44,7 @@ async def _session(monkeypatch, tmp_path, mode):
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.chdir(workspace)
+    monkeypatch.setenv("LOOM_WORKSPACE", str(workspace))
     (workspace / "loom.toml").write_text(
         '[reflection]\nauto_reflect = true\nvisibility = "verbose"\n'
         '[cognition.tiers]\n1 = "gpt-test"\n2 = "gpt-deep"\n',

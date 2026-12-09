@@ -35,11 +35,12 @@ cd Loom
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[dev]'
-cp loom.toml.example loom.toml
+mkdir -p ~/.loom/workspace
+cp loom.toml.example ~/.loom/workspace/loom.toml
 ~~~
 
 Windows 可改用 `.venv\Scripts\Activate.ps1` 啟用虛擬環境。
-在新的 checkout 中建立設定；已有 loom.toml 時先保留既有內容，再依範例調整。
+設定、`SOUL.md`、`Agent.md`、`.env` 放在 agent 工作區（預設 `~/.loom/workspace/`，可用 `LOOM_WORKSPACE` 覆寫），不放在 checkout；見 [Agent 工作區](doc/61-Agent-工作區.md)。舊 checkout 裡已有這些檔案時，用 `loom workspace migrate` 搬過去。
 
 最小 Anthropic 啟動方式，將 placeholder 換成自己的 API key：
 

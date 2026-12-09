@@ -235,19 +235,14 @@ def _resolve_context_window(
 # ---------------------------------------------------------------------------
 
 
-def _load_env(project_root: Path | None = None) -> dict[str, str]:
-    """Load .env from project root or current directory."""
-    search = [
-        Path.cwd() / ".env",
-        Path(__file__).parents[2] / ".env",
-    ]
-    if project_root:
-        search.insert(0, project_root / ".env")
+def _load_env() -> dict[str, str]:
+    """Load the agent workspace's ``.env`` (#702 S1). A project's own
+    ``.env`` in the launch cwd is never read: it must not replace Loom
+    Agent's keys."""
+    from loom.core.agent_workspace import agent_workspace
 
-    for path in search:
-        if path.exists():
-            return dict(dotenv_values(str(path)))
-    return {}
+    path = agent_workspace() / ".env"
+    return dict(dotenv_values(str(path))) if path.exists() else {}
 
 
 # ---------------------------------------------------------------------------

@@ -11,6 +11,7 @@ import logging
 import tomllib
 from pathlib import Path
 
+from loom.core.agent_workspace import agent_workspace
 from loom.core.infra.log_once import log_once
 
 logger = logging.getLogger(__name__)
@@ -30,17 +31,19 @@ def _warn_retired_config_keys(cfg: dict) -> None:
         )
 
 
+def loom_config_path() -> Path:
+    """Where ``loom.toml`` lives: the agent workspace (#702 S1), whatever
+    the launch cwd."""
+    return agent_workspace() / "loom.toml"
+
+
 def load_loom_config() -> dict:
-    """Load ``loom.toml`` from cwd or the package root; return ``{}`` on miss."""
-    candidates = [
-        Path.cwd() / "loom.toml",
-        Path(__file__).parents[2] / "loom.toml",
-    ]
-    for path in candidates:
-        if path.exists():
-            with open(path, "rb") as fh:
-                cfg = tomllib.load(fh)
-            if isinstance(cfg, dict):
-                _warn_retired_config_keys(cfg)
-            return cfg
+    """Load the agent workspace's ``loom.toml``; return ``{}`` on miss."""
+    path = loom_config_path()
+    if path.exists():
+        with open(path, "rb") as fh:
+            cfg = tomllib.load(fh)
+        if isinstance(cfg, dict):
+            _warn_retired_config_keys(cfg)
+        return cfg
     return {}

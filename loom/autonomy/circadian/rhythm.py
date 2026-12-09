@@ -236,7 +236,7 @@ def load_rhythm(
         return []
 
     ws = activity_workspace(p, DEFAULT_RHYTHM_PATH, workspace)
-    servers = configured_mcp_servers(ws) if mcp_servers is None else frozenset(mcp_servers)
+    servers = configured_mcp_servers() if mcp_servers is None else frozenset(mcp_servers)
     skills = workspace_skill_names(ws)
 
     for idx, entry in enumerate(entries):

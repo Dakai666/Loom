@@ -38,6 +38,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.rule import Rule
 
+from loom.core.agent_workspace import agent_workspace, skill_roots
 from loom.core.config import load_loom_config as _load_loom_config  # re-exported for tests/diagnostic/cli
 from loom.core.diagnostic import DiagnosticReport, StartupDiagnostic
 from loom.core.ledger import (
@@ -642,7 +643,10 @@ class LoomSession:
             "ALWAYS save files inside this directory. "
             "Use relative paths (e.g. `report.md`) which resolve to the workspace. "
             "NEVER write to `~`, `/tmp`, or paths outside the workspace unless "
-            "explicitly instructed by the user."
+            "explicitly instructed by the user.\n"
+            f"Your own files (SOUL.md, Agent.md, loom.toml, .env, _archive/, "
+            f"backups/) live in your agent workspace `{agent_workspace()}`, "
+            "not here: reach them by that absolute path."
         ))
 
         # Registry — run_bash + workspace-aware filesystem tools
@@ -1160,10 +1164,7 @@ class LoomSession:
         from loom.core.memory.skill_outcome import SkillOutcomeTracker
         self._skill_outcome_tracker = SkillOutcomeTracker()
 
-        skills_dirs = [
-            self.workspace / "skills",
-            Path.home() / ".loom" / "skills",
-        ]
+        skills_dirs = skill_roots()
 
         # Issue #64 Phase B: SkillCheckManager for dynamic precondition mounting
         from loom.core.harness.skill_checks import SkillCheckManager
@@ -2833,9 +2834,11 @@ class LoomSession:
         into ProceduralMemory.  Returns a catalog of discovered skills
         for injection into the system prompt (Agent Skills spec Tier 1).
 
-        Scan locations (in priority order):
-          1. <workspace>/skills/*/SKILL.md  — project-level skills
-          2. ~/.loom/skills/*/SKILL.md      — user-level skills
+        Scan locations (in priority order, first name wins — see
+        ``loom.core.agent_workspace.skill_roots``):
+          1. <agent workspace>/skills/*/SKILL.md — Loom Agent's own skills
+          2. <Loom checkout>/skills/*/SKILL.md   — shipped + repo-local skills
+          3. ~/.loom/skills/*/SKILL.md           — user-level skills
 
         Follows lenient validation: malformed YAML → skip, name mismatch → warn.
         """
@@ -2844,10 +2847,7 @@ class LoomSession:
         catalog: list[SkillCatalogEntry] = []
         seen_names: set[str] = set()
 
-        scan_dirs = [
-            self.workspace / "skills",
-            Path.home() / ".loom" / "skills",
-        ]
+        scan_dirs = skill_roots()
 
         for scan_dir in scan_dirs:
             if not scan_dir.is_dir():

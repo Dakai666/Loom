@@ -12,7 +12,7 @@ Personality   A cognitive lens for the session. Swappable at runtime.
 
 Usage
 -----
-    stack = PromptStack.from_config(toml_config, base_dir=Path.cwd())
+    stack = PromptStack.from_config(toml_config)   # paths: see from_config
     system_prompt = stack.load()            # compose all layers
     stack.switch_personality("adversarial") # swap lens
     stack.clear_personality()               # remove lens
@@ -24,6 +24,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from loom.core.envelope_outcome import INTERACTION_LANGUAGE_INSTRUCTIONS
+
+
+def _default_personalities_dir() -> Path:
+    from loom.core.agent_workspace import repo_root
+
+    return repo_root() / "personalities"
 
 
 @dataclass
@@ -63,7 +69,8 @@ class PromptStack:
         self._agent_path = Path(agent_path) if agent_path else None
         self._personality_path = Path(personality_path) if personality_path else None
         self._personalities_dir: Path = (
-            Path(personalities_dir) if personalities_dir else Path("personalities")
+            Path(personalities_dir) if personalities_dir
+            else _default_personalities_dir()
         )
         self._layers: list[PromptLayer] = []
 
@@ -205,7 +212,8 @@ class PromptStack:
     # ------------------------------------------------------------------
 
     @classmethod
-    def from_config(cls, config: dict, base_dir: Path | None = None) -> "PromptStack":
+    def from_config(cls, config: dict, base_dir: Path | None = None,
+                    personalities_base: Path | None = None) -> "PromptStack":
         """
         Build a PromptStack from a parsed loom.toml config dict.
 
@@ -215,21 +223,31 @@ class PromptStack:
             personality      = "personalities/foo.md"  # optional
             personalities_dir = "personalities"        # default
 
-        Paths are resolved relative to *base_dir* (defaults to cwd).
+        Relative ``soul`` / ``agent`` resolve in *base_dir*, the agent
+        workspace by default (#702 S1), never the launch cwd. Relative
+        ``personality`` / ``personalities_dir`` resolve in
+        *personalities_base*, the Loom checkout by default: the shipped
+        presets live there, and so does the tarot personality a repo-local
+        skill rewrites (it moves with the local skills in a later slice).
         """
-        base = base_dir or Path.cwd()
+        from loom.core.agent_workspace import agent_workspace, repo_root
+
+        base = base_dir or agent_workspace()
+        pbase = personalities_base or repo_root()
         identity = config.get("identity", {})
 
-        def _resolve(val: str | None, default: str | None = None) -> Path | None:
+        def _resolve(val: str | None, default: str | None = None,
+                     root: Path = base) -> Path | None:
             v = val if val is not None else default
             if not v:           # None or empty string → skip
                 return None
             p = Path(v)
-            return p if p.is_absolute() else base / p
+            return p if p.is_absolute() else root / p
 
         return cls(
             soul_path=_resolve(identity.get("soul"), "SOUL.md"),
             agent_path=_resolve(identity.get("agent")),
-            personality_path=_resolve(identity.get("personality")),
-            personalities_dir=_resolve(identity.get("personalities_dir"), "personalities"),
+            personality_path=_resolve(identity.get("personality"), root=pbase),
+            personalities_dir=_resolve(identity.get("personalities_dir"), "personalities",
+                                       root=pbase),
         )

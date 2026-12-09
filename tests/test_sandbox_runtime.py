@@ -256,8 +256,11 @@ class TestProfileSelectionAndMerge:
     def test_merged_with_profile_preserves_base_denies_and_adds_domains(self):
         effective = self._settings().merged_with_profile("github")
         payload = effective.to_srt_json(workspace=Path("/repo"))
+        from loom.core.agent_workspace import agent_workspace
+
         assert payload["filesystem"]["denyRead"] == [
             str(Path.home() / ".ssh"),
+            str(agent_workspace() / ".env"),  # always denied (#702 S1)
         ]
         assert payload["filesystem"]["allowWrite"] == [
             "/repo",

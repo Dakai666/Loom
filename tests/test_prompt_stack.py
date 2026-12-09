@@ -320,7 +320,7 @@ class TestFromConfig:
                 "personalities_dir": "personalities",
             }
         }
-        stack = PromptStack.from_config(config, base_dir=tmp_path)
+        stack = PromptStack.from_config(config, base_dir=tmp_path, personalities_base=tmp_path)
         result = stack.load()
         sep = PromptStack.LAYER_SEPARATOR
         instr = PromptStack.INTERACTION_LANGUAGE_INSTRUCTIONS

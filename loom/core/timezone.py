@@ -84,17 +84,14 @@ def _load_timezone_config() -> dict[str, str]:
     try:
         import tomllib
 
-        candidates = [
-            Path.cwd() / "loom.toml",
-            Path(__file__).parents[2] / "loom.toml",
-        ]
-        for path in candidates:
-            if path.exists():
-                with open(path, "rb") as fh:
-                    cfg = tomllib.load(fh)
-                    tz = cfg.get("timezone", {})
-                    if tz:
-                        return tz
+        from loom.core.config import loom_config_path
+
+        path = loom_config_path()
+        if path.exists():
+            with open(path, "rb") as fh:
+                tz = tomllib.load(fh).get("timezone", {})
+                if tz:
+                    return tz
     except Exception:
         pass
     return {}

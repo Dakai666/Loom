@@ -1,6 +1,8 @@
 # loom.toml — Loom configuration file
-# Copy this file to loom.toml and fill in your values.
-# API keys go in .env (never in this file).
+# Copy this file to the agent workspace as loom.toml and fill in your values:
+#   ~/.loom/workspace/loom.toml   (or $LOOM_WORKSPACE/loom.toml; see doc/61)
+# API keys go in .env next to it (never in this file). SOUL.md / Agent.md
+# below resolve in that workspace too, not in the launch directory.
 
 # ─────────────────────────────────────────────
 # Basic metadata

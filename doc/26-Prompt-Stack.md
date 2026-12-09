@@ -3,7 +3,7 @@
 ## 組合次序
 
 `loom/core/cognition/prompt_stack.py:PromptStack` 從設定解析檔案並組合 system prompt。
-身份路徑相對 base_dir（預設 cwd）；空字串代表略過該可選層。
+`soul`／`agent` 相對 agent 工作區（[Agent 工作區](61-Agent-工作區.md)），`personality`／`personalities_dir` 相對 Loom checkout；空字串代表略過該可選層。
 
 ~~~toml
 [identity]

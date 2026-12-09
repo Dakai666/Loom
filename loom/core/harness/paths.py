@@ -16,19 +16,26 @@ def resolve_workspace_path(raw: str, workspace: Path) -> Path:
 
     - Escaping paths (e.g. ../../Windows) are rerouted back inside workspace
       to safely contain prompt injection and path traversal attempts.
+    - An absolute path inside Loom Agent's own workspace (#702 S1) is kept:
+      her identity and config moved there out of the checkout, and she must
+      still reach them. Relative paths always mean the session workspace.
+      This reaches no more than before the move; approval still treats the
+      agent workspace as outside the session workspace and asks.
     """
+    from loom.core.agent_workspace import agent_workspace
+
     workspace = workspace.resolve()
     p = Path(raw)
     resolved = (workspace / p).resolve() if not p.is_absolute() else p.resolve()
 
-    try:
-        resolved.relative_to(workspace)
+    if resolved.is_relative_to(workspace):
         return resolved  # Check passed, securely inside workspace
-    except ValueError:
-        # Reroute: strip root/drive and forcibly place under workspace
-        # e.g. /etc/passwd → workspace/etc/passwd, C:\Windows → workspace\Windows
-        parts = resolved.parts[1:]
-        return (workspace / Path(*parts)).resolve()
+    if p.is_absolute() and resolved.is_relative_to(agent_workspace()):
+        return resolved
+    # Reroute: strip root/drive and forcibly place under workspace
+    # e.g. /etc/passwd → workspace/etc/passwd, C:\Windows → workspace\Windows
+    parts = resolved.parts[1:]
+    return (workspace / Path(*parts)).resolve()
 
 
 ABSENT = None

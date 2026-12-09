@@ -5,16 +5,19 @@ from __future__ import annotations
 from pathlib import Path
 
 
-def discover_personality_names(personalities_dir: str | Path = "personalities") -> list[str]:
-    """Return available personality names from a directory of ``*.md`` files."""
-    root = Path(personalities_dir)
+def discover_personality_names(personalities_dir: str | Path | None = None) -> list[str]:
+    """Return available personality names from a directory of ``*.md`` files
+    (default: the checkout's ``personalities/``, not the launch cwd)."""
+    from loom.core.agent_workspace import repo_root
+
+    root = Path(personalities_dir) if personalities_dir else repo_root() / "personalities"
     if not root.exists():
         return []
     return sorted({p.stem.lower() for p in root.glob("*.md") if p.is_file()})
 
 
 def personality_slash_commands(
-    personalities_dir: str | Path = "personalities",
+    personalities_dir: str | Path | None = None,
 ) -> list[str]:
     """Return slash-command completions for runtime personality switching."""
     return [
@@ -28,7 +31,7 @@ def personality_slash_commands(
 
 
 def personality_command_entries(
-    personalities_dir: str | Path = "personalities",
+    personalities_dir: str | Path | None = None,
 ) -> list[tuple[str, str]]:
     """Return CLI completer entries for personality commands."""
     return [
