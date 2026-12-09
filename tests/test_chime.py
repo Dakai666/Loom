@@ -253,6 +253,12 @@ class TestChimeExecution:
 
 
 class TestChimeConfigLoading:
+
+    @pytest.fixture(autouse=True)
+    def _registry_in_cwd(self, tmp_path, monkeypatch):
+        # #702 S1: the registry sits in the session workspace (cwd), not
+        # beside loom.toml, which moved to the agent workspace.
+        monkeypatch.chdir(tmp_path)
     def _write(self, tmp_path, schedules_body):
         """loom.toml master switch + autonomy/schedules.toml registry (#444)."""
         cfg = tmp_path / "loom.toml"

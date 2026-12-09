@@ -2,10 +2,10 @@
 
 ## 載入位置
 
-`loom/core/config.py:load_loom_config` 依序找 cwd 的 loom.toml、
-套件根目錄的 loom.toml；缺檔回空 dict。
-`loom/core/session_support.py:_load_env` 從指定 project_root（若有）、cwd、
-套件根目錄找第一份 .env。
+`loom/core/config.py:load_loom_config` 只讀 agent 工作區的 `loom.toml`
+（`loom_config_path()`，預設 `~/.loom/workspace/loom.toml`），缺檔回空 dict。
+`loom/core/session_support.py:_load_env` 只讀 agent 工作區的 `.env`；
+cwd 與 checkout 的 `loom.toml`／`.env` 都不讀。見 [Agent 工作區](61-Agent-工作區.md)。
 不同入口的 CLI 參數可能覆蓋設定，尤其 --db 的 decorator 預設；
 不能只看範例就推定所有命令都消費相同鍵。
 

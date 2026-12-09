@@ -155,3 +155,12 @@ def _isolate_schedule_hash(tmp_path, monkeypatch):
 def _isolate_distill_debug_dir(tmp_path, monkeypatch):
     """Unparseable distill replies are dumped to ``~/.loom/debug`` (#629)."""
     monkeypatch.setattr(_distillation_module, "DEFAULT_DEBUG_DIR", tmp_path / "debug")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_agent_workspace(tmp_path, monkeypatch):
+    """The agent workspace (#702 S1) defaults to ``~/.loom/workspace`` —
+    Loom Agent's live identity, config and keys. Every test gets its own:
+    ``tmp_path``, which is also where tests that chdir write a loom.toml or
+    SOUL.md, so they keep finding them."""
+    monkeypatch.setenv("LOOM_WORKSPACE", str(tmp_path))

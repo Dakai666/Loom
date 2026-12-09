@@ -88,9 +88,20 @@ harness = HarnessChannel(console)
 logger = logging.getLogger(__name__)
 
 
+def _default_config_path() -> str:
+    """Click default for ``--config``: the agent workspace's loom.toml
+    (#702 S1), evaluated per invocation, not the launch cwd."""
+    from loom.core.config import loom_config_path
+
+    return str(loom_config_path())
+
+
 def _project_env_path() -> Path:
-    """Return the .env path Loom should update for CLI onboarding."""
-    return Path.cwd() / ".env"
+    """Return the .env path Loom should update for CLI onboarding: the
+    agent workspace's (#702 S1)."""
+    from loom.core.agent_workspace import agent_workspace
+
+    return agent_workspace() / ".env"
 
 
 def _set_env_value(path: Path, key: str, value: str) -> None:
@@ -2105,8 +2116,9 @@ async def _memory_big_dream(db: str | None, execute: bool, batch: int, max_passe
 
     console.print(Rule("[loom.accent]Big dream[/loom.accent]"))
     console.print(f"  db       : {escape(db_path)}")
-    cfg_path = next((p for p in (Path.cwd() / "loom.toml",
-                                 Path(__file__).parents[3] / "loom.toml") if p.exists()), None)
+    from loom.core.config import loom_config_path
+
+    cfg_path = loom_config_path() if loom_config_path().exists() else None
     console.print(f"  config   : {cfg_path or '(none — defaults)'}")
     console.print(f"  journal  : {Path.cwd() / 'autonomy/circadian/dreams'}")
     console.print(f"  model    : {model}")
@@ -2292,11 +2304,9 @@ async def _skill_weekly(days: int, output_dir: str, no_write: bool) -> None:
     store = LedgerStore()
     await store.open()
     try:
-        workspace = Path.cwd()
-        skills_roots = [
-            workspace / "skills",
-            Path.home() / ".loom" / "skills",
-        ]
+        from loom.core.agent_workspace import skill_roots
+
+        skills_roots = skill_roots()
         report = await generate_weekly_report(
             store,
             skills_roots=skills_roots,
@@ -2319,6 +2329,51 @@ async def _skill_weekly(days: int, output_dir: str, no_write: bool) -> None:
 
 
 # ---------------------------------------------------------------------------
+# loom workspace commands (#702 S1)
+# ---------------------------------------------------------------------------
+
+
+@cli.group()
+def workspace() -> None:
+    """Loom Agent's own workspace (identity, config, keys)."""
+
+
+@workspace.command("path")
+def workspace_path_cmd() -> None:
+    """Print the agent workspace path ($LOOM_WORKSPACE or ~/.loom/workspace)."""
+    from loom.core.agent_workspace import agent_workspace
+
+    click.echo(str(agent_workspace()))
+
+
+@workspace.command("migrate")
+@click.option("--apply", "do_apply", is_flag=True,
+              help="Back up, then move. Without it, only print the plan (dry run).")
+@click.option("--source", type=click.Path(file_okay=False, path_type=Path), default=None,
+              help="Checkout to move from (default: the one Loom runs from).")
+def workspace_migrate(do_apply: bool, source: Path | None) -> None:
+    """Move SOUL.md, Agent.md, loom.toml, .env, _archive/, backups/ out of
+    the checkout into the agent workspace. Stop Loom (CLI, Discord daemon)
+    first; it never overwrites an existing file."""
+    from loom.core.agent_workspace import agent_workspace, repo_root
+    from loom.core.workspace_migrate import apply_migration, plan_migration
+
+    target = agent_workspace()
+    plan = plan_migration(source or repo_root(), target)
+    click.echo(plan.describe())
+    if plan.conflicts:
+        raise SystemExit(1)
+    if not do_apply:
+        click.echo("dry run — rerun with --apply to move")
+        return
+    if not plan.moves:
+        return
+    backup = apply_migration(plan, target.parent / "backups")
+    click.echo(f"backup: {backup}")
+    click.echo(f"moved {len(plan.moves)} item(s) into {target}")
+
+
+# ---------------------------------------------------------------------------
 # loom autonomy commands
 # ---------------------------------------------------------------------------
 
@@ -2330,7 +2385,7 @@ def autonomy() -> None:
 
 @autonomy.command("start")
 @click.option(
-    "--config", default="loom.toml", show_default=True, help="Path to loom.toml"
+    "--config", default=_default_config_path, show_default="<agent workspace>/loom.toml", help="Path to loom.toml"
 )
 @click.option("--model", default=None, show_default=True)
 @click.option("--db", default="~/.loom/memory.db", show_default=True)
@@ -2412,7 +2467,7 @@ async def _autonomy_start(config: str, model: str, db: str, interval: int) -> No
 
 
 @autonomy.command("status")
-@click.option("--config", default="loom.toml", show_default=True)
+@click.option("--config", default=_default_config_path, show_default="<agent workspace>/loom.toml")
 def autonomy_status(config: str) -> None:
     """Show registered triggers from autonomy/schedules.toml (gated by loom.toml [autonomy] enabled)."""
     from loom.autonomy.daemon import AutonomyDaemon
@@ -2445,7 +2500,7 @@ def autonomy_status(config: str) -> None:
 
 @autonomy.command("emit")
 @click.argument("event_name")
-@click.option("--config", default="loom.toml", show_default=True)
+@click.option("--config", default=_default_config_path, show_default="<agent workspace>/loom.toml")
 @click.option("--model", default=None, show_default=True)
 @click.option("--db", default="~/.loom/memory.db", show_default=True)
 def autonomy_emit(event_name: str, config: str, model: str, db: str) -> None:
@@ -2539,7 +2594,7 @@ def discord_bot() -> None:
 @click.option("--db", default="~/.loom/memory.db", show_default=True)
 @click.option("--autonomy/--no-autonomy", default=False,
               help="Also start the autonomy daemon in the same process.")
-@click.option("--autonomy-config", default="loom.toml", show_default=True,
+@click.option("--autonomy-config", default=_default_config_path, show_default="<agent workspace>/loom.toml",
               help="Path to loom.toml for autonomy trigger definitions.")
 @click.option("--autonomy-interval", default=60, show_default=True, type=int,
               help="Autonomy daemon poll interval in seconds.")

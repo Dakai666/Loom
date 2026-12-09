@@ -49,11 +49,20 @@ CLI 回合內常用 `/help`、`/model`、`/personality`、`/tier`、`/mode`、
 big-dream 預設不寫記憶，但仍可能使用模型；--execute 之外，
 各寫入階段仍須 `[memory.consolidation_dream] execute`／`[memory.distill_dream] execute` gate。
 --yes 只略過確認，不略過 gate、備份或自審。
-這個命令的預設 DB 才明確從 cwd 的 loom.toml 讀 `[memory] db_path`。
+這個命令的預設 DB 才明確從 agent 工作區的 loom.toml 讀 `[memory] db_path`。
 
 weekly 預設寫 `outputs/self_check`；--no-write 只控制報告輸出，
 不能把整個命令宣稱成完全不開 DB 或不建立檔案的靜態檢查。
 `loom diagnostic` 與舊自動技能演化命令不是現行介面。
+
+## Agent 工作區
+
+| 命令 | 參數 | 用途 |
+|---|---|---|
+| loom workspace path | — | 印出 agent 工作區路徑 |
+| loom workspace migrate | --apply、--source | 預設 dry run；--apply 先備份再把身分／設定／金鑰從 checkout 搬進工作區 |
+
+autonomy 與 discord 的 `--config`／`--autonomy-config` 預設是工作區的 loom.toml，見 [Agent 工作區](61-Agent-工作區.md)。
 
 ## 平台與自主引擎
 

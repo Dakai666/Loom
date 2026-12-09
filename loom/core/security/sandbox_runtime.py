@@ -345,7 +345,7 @@ class SandboxSettings:
         return {
             "filesystem": {
                 "allowRead": _expand(self.allow_read),
-                "denyRead": _expand(self.deny_read),
+                "denyRead": _with_agent_env(_expand(self.deny_read)),
                 "allowWrite": _expand(self.allow_write),
                 "denyWrite": _expand(self.deny_write),
             },
@@ -358,6 +358,16 @@ class SandboxSettings:
                 "deniedPaths": list(self.denied_sockets),
             },
         }
+
+
+def _with_agent_env(deny: list[str]) -> list[str]:
+    """Loom Agent's keys stay unreadable to sandboxed shell wherever she was
+    launched (#702 S1): ``.env`` moved out of the session workspace into the
+    agent workspace, which a relative ``".env"`` entry no longer reaches."""
+    from loom.core.agent_workspace import agent_workspace
+
+    env = str(agent_workspace() / ".env")
+    return deny if env in deny else [*deny, env]
 
 
 def srt_available() -> bool:

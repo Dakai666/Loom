@@ -80,7 +80,7 @@ def load_schedules(
 
     resolved: dict[str, list[dict]] = {}
     ws = activity_workspace(p, DEFAULT_SCHEDULES_PATH, workspace)
-    servers = configured_mcp_servers(ws) if mcp_servers is None else frozenset(mcp_servers)
+    servers = configured_mcp_servers() if mcp_servers is None else frozenset(mcp_servers)
     skills = workspace_skill_names(ws)
     for key in _ARRAY_KEYS:
         resolved[key] = []

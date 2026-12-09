@@ -135,9 +135,12 @@ def workspace_skill_names(workspace: Path) -> frozenset[str]:
     return frozenset(names)
 
 
-def configured_mcp_servers(workspace: Path) -> frozenset[str]:
-    """Read configured ``[[mcp.servers]]`` names from ``<workspace>/loom.toml`` (tolerant)."""
-    config_path = workspace / "loom.toml"
+def configured_mcp_servers() -> frozenset[str]:
+    """Read configured ``[[mcp.servers]]`` names from the agent workspace's
+    ``loom.toml`` (tolerant; #702 S1 — not the activity's directory)."""
+    from loom.core.config import loom_config_path
+
+    config_path = loom_config_path()
     if not config_path.is_file():
         return frozenset()
     try:
@@ -174,7 +177,7 @@ def warn_allowed_tool_drift(
     native = KNOWN_NATIVE_TOOLS if known_tools is None else known_tools
     if mcp_servers is None:
         servers: Collection[str] = (
-            configured_mcp_servers(workspace) if workspace is not None else frozenset()
+            configured_mcp_servers() if workspace is not None else frozenset()
         )
     else:
         servers = mcp_servers

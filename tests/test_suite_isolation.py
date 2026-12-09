@@ -88,3 +88,10 @@ def test_whole_suite_leaves_home_loom_untouched(tmp_path):
         str(p.relative_to(home)) for p in (home / ".loom").rglob("*") if p.is_file()
     )
     assert written == []
+
+
+def test_agent_workspace_redirected(tmp_path):
+    from loom.core.agent_workspace import agent_workspace
+
+    assert agent_workspace() == tmp_path.resolve()
+    assert not agent_workspace().is_relative_to((Path.home() / ".loom").resolve())

@@ -2,7 +2,7 @@
 
 ## 發現與載入
 
-`loom/core/session.py:_auto_import_skills` 掃描技能目錄的 SKILL.md，建立 catalog 與程序記憶 metadata。
+`loom/core/session.py:_auto_import_skills` 依 `loom/core/agent_workspace.py:skill_roots()` 的順序掃描 SKILL.md，同名時第一個勝出：agent 工作區 `skills/` → checkout `skills/` → `~/.loom/skills/`。結果用來建立 catalog 與程序記憶 metadata。檢查模組的信任紀錄以「根＋相對路徑」為 key，見 [Agent 工作區](61-Agent-工作區.md)。
 `loom/platform/cli/skill_tools.py` 提供 `load_skill`、`unload_skill` 與 `skill_review`；
 完整技能本文按需載入，不把每份全文都塞入初始 system prompt。
 

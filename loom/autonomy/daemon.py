@@ -78,6 +78,12 @@ def _hash_schedule_registry(sched_cfg: dict) -> str:
 # anchors validate their permissions through one code path.
 
 
+def _registry_path() -> Path:
+    """``autonomy/schedules.toml`` in the session workspace (the launch cwd),
+    beside rhythm.toml and room.toml (#702 S1 keeps autonomy/ there)."""
+    return (Path.cwd() / DEFAULT_SCHEDULES_PATH).resolve()
+
+
 def _resolve_attachments(
     workspace: Path,
     patterns: list[str],
@@ -642,9 +648,11 @@ class AutonomyDaemon:
                 path, path,
             )
 
-        # Resolve the registry relative to loom.toml's directory so launching
-        # from another cwd still finds the right per-workspace file.
-        sched_path = path.resolve().parent / DEFAULT_SCHEDULES_PATH
+        # loom.toml lives in the agent workspace now (#702 S1), but the
+        # registry stays in the session workspace with the rest of
+        # autonomy/ (rhythm, room, journal) until the slice that moves them
+        # together, so resolve it the way load_rhythm/load_room do.
+        sched_path = _registry_path()
         mcp_servers = {
             s["name"].strip()
             for s in config.get("mcp", {}).get("servers", [])
@@ -768,7 +776,6 @@ class AutonomyDaemon:
 
         if self._session is None or self._config_path is None:
             return []
-        base = self._config_path.resolve().parent
         try:
             with open(self._config_path, "rb") as f:
                 mcp_servers = tomllib.load(f).get("mcp", {}).get("servers", [])
@@ -780,7 +787,7 @@ class AutonomyDaemon:
             if isinstance(s, dict) and isinstance(s.get("name"), str) and s["name"].strip()
         }
         uses = collect_permission_uses(
-            load_schedules(base / DEFAULT_SCHEDULES_PATH, mcp_servers=mcp_configured),
+            load_schedules(_registry_path(), mcp_servers=mcp_configured),
             load_rhythm(mcp_servers=mcp_configured),
             load_room().furniture,
         )
