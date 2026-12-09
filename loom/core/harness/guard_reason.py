@@ -14,6 +14,10 @@ to do next.
 
 from __future__ import annotations
 
+import os
+import re
+import shlex
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -51,7 +55,56 @@ def _missing(diff: Any) -> str:
     return ", ".join(f"{r.resource}:{r.action} → {r.selector}" for r in missing)
 
 
-def ask_reason(note: str | None, verdict: Any, diff: Any) -> GuardReason:
+def _tokens(text: str) -> list[str]:
+    try:
+        return shlex.split(text)
+    except ValueError:
+        return text.split()
+
+
+def _closest_selector(command: str, selectors: list[str]) -> str:
+    """The granted selector whose argv shares the longest leading words with
+    any segment of *command*; ties go to the one sharing more file names."""
+    segments = [_tokens(seg) for seg in re.split(r"&&|\|\||[;|\n]", command)]
+    segments = [seg for seg in segments if seg]
+    base = {os.path.basename(t) for seg in segments for t in seg}
+
+    def score(selector: str) -> tuple[int, int]:
+        words = _tokens(selector)
+        best = 0
+        for seg in segments:
+            n = 0
+            while n < min(len(words), len(seg)) and words[n] == seg[n]:
+                n += 1
+            best = max(best, n)
+        return best, len({os.path.basename(w) for w in words} & base)
+
+    return max(selectors, key=score)
+
+
+def _exec_hint(diff: Any, grants: Any, command: str) -> str:
+    """no_grant / form_mismatch for a refused exec call, or "" when the
+    missing part is not exec. Explanation only: it never widens anything."""
+    if grants is None:  # the caller did not look at grants: say nothing
+        return ""
+    if not any(r.resource == "exec" for r in getattr(diff, "missing", None) or ()):
+        return ""
+    now = time.time()
+    selectors = [
+        g.selector for g in grants or ()
+        if g.resource == "exec" and g.action == "execute"
+        and (g.valid_until == 0 or g.valid_until > now)
+        and g.selector not in ("workspace", "*")
+    ]
+    if not selectors:
+        return "no_grant: this turn has no exec grant at all"
+    closest = _closest_selector(command, selectors)
+    return (f"form_mismatch: exec is granted, but not in this command form "
+            f"(one plain command, no cd/&&/;/|; closest granted: `{closest}`)")
+
+
+def ask_reason(note: str | None, verdict: Any, diff: Any, *,
+               grants: Any = None, command: str = "") -> GuardReason:
     """Why a call goes to DK, or is skipped when nobody attends.
 
     *note* is what the decision point said (``hard: …``, a classifier
@@ -66,10 +119,14 @@ def ask_reason(note: str | None, verdict: Any, diff: Any) -> GuardReason:
     beyond = verdict == PermissionVerdict.EXPAND_SCOPE
     if note == "rule-refuse: scope_ceiling" or (beyond and not note):
         missing = _missing(diff)
-        return GuardReason("scope", "beyond the declared scope" + (f" ({missing})" if missing else ""))
+        hint = _exec_hint(diff, grants, command)
+        return GuardReason("scope", "beyond the declared scope" + (f" ({missing})" if missing else "")
+                           + (f" [{hint}]" if hint else ""))
     if note:
-        return GuardReason("mode", describe_note(note))
-    return GuardReason("mode", "no rule or grant covers this call")
+        hint = _exec_hint(diff, grants, command)
+        return GuardReason("mode", describe_note(note) + (f" [{hint}]" if hint else ""))
+    hint = _exec_hint(diff, grants, command)
+    return GuardReason("mode", "no rule or grant covers this call" + (f" [{hint}]" if hint else ""))
 
 
 def _call_mode(call: Any) -> PermissionMode | None:

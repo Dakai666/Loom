@@ -598,3 +598,46 @@ class TestReviewRemoteTwins:
         env = _env(tmp_path, ledger, mode=PermissionMode.YOLO)
         r = await _bash(env, command)
         assert r.success and env.confirm.await_count == 0
+
+
+# ---------------------------------------------------------------------------
+# Skip hints: no_grant vs form_mismatch (#731)
+# ---------------------------------------------------------------------------
+
+class TestExecSkipHint:
+    SELECTOR = "python3 skills/world-journey/journey.py now"
+
+    def _grant(self, selector):
+        return ScopeGrant(resource="exec", action="execute", selector=selector,
+                          source="autonomy:dawn")
+
+    async def test_no_grant_when_turn_has_no_exec_grant(self, tmp_path, ledger):
+        env = _env(tmp_path, ledger, grants=[
+            ScopeGrant(resource="path", action="write", selector="autonomy/circadian",
+                       source="autonomy:dawn")])
+        r = await env.run("run_bash", {"command": "python3 x.py"}, origin="chime")
+        assert r.metadata.get("unattended_skip") is True and env.ran == []
+        assert "no_grant" in r.error and "form_mismatch" not in r.error
+
+    async def test_chained_cd_form_is_form_mismatch_with_closest_selector(self, tmp_path, ledger):
+        env = _env(tmp_path, ledger, grants=[
+            self._grant("python3 skills/pet-cat/pet.py status"), self._grant(self.SELECTOR)])
+        r = await env.run(
+            "run_bash", {"command": "cd skills/world-journey && python3 journey.py now"},
+            origin="chime")
+        assert r.metadata.get("unattended_skip") is True and env.ran == []
+        assert "form_mismatch" in r.error and "no_grant" not in r.error
+        assert f"closest granted: `{self.SELECTOR}`" in r.error
+
+    async def test_wrong_args_picks_longest_argv_prefix(self, tmp_path, ledger):
+        env = _env(tmp_path, ledger, grants=[
+            self._grant("python3 skills/pet-cat/pet.py status"), self._grant(self.SELECTOR)])
+        r = await env.run(
+            "run_bash", {"command": "python3 skills/world-journey/journey.py review"},
+            origin="chime")
+        assert "form_mismatch" in r.error and f"`{self.SELECTOR}`" in r.error
+
+    async def test_hint_does_not_widen_the_grant(self, tmp_path, ledger):
+        env = _env(tmp_path, ledger, grants=[self._grant(self.SELECTOR)])
+        ok = await env.run("run_bash", {"command": self.SELECTOR}, origin="chime")
+        assert ok.success and env.ran
