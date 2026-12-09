@@ -814,7 +814,9 @@ class BlastRadiusMiddleware(Middleware):
         reason = call.metadata.get(GUARD_REASON_KEY)
         if not isinstance(reason, GuardReason):
             reason = ask_reason(classifier_note, call.metadata.get("scope_verdict"),
-                                call.metadata.get("scope_diff"))
+                                call.metadata.get("scope_diff"),
+                                grants=getattr(self._perm, "grants", None),
+                                command=str(call.args.get("command", "")))
             call.metadata[GUARD_REASON_KEY] = reason
         error = (
             f"{reason.line()}\n"
@@ -1058,7 +1060,10 @@ class BlastRadiusMiddleware(Middleware):
 
         # #704 S6: one reason line for the confirm or the skip.
         from .guard_reason import GUARD_REASON_KEY, ask_reason
-        call.metadata[GUARD_REASON_KEY] = ask_reason(note, verdict, diff)
+        call.metadata[GUARD_REASON_KEY] = ask_reason(
+            note, verdict, diff,
+            grants=(getattr(self._perm, "grants", None) or []) if self._is_unattended(call) else None,
+            command=str(call.args.get("command", "")))
         if self._is_unattended(call):
             return self._deny_unattended(call, verdict.value, classifier_note=note)
 
