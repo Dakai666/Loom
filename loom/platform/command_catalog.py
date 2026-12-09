@@ -7,13 +7,14 @@ from pathlib import Path
 
 def discover_personality_names(personalities_dir: str | Path | None = None) -> list[str]:
     """Return available personality names from a directory of ``*.md`` files
-    (default: the checkout's ``personalities/``, not the launch cwd)."""
-    from loom.core.agent_workspace import repo_root
+    (default: Loom Agent's ``<home>/personalities`` and the checkout's
+    shipped presets, not the launch cwd; #702 S1b)."""
+    from loom.core.agent_workspace import agent_workspace, repo_root
 
-    root = Path(personalities_dir) if personalities_dir else repo_root() / "personalities"
-    if not root.exists():
-        return []
-    return sorted({p.stem.lower() for p in root.glob("*.md") if p.is_file()})
+    roots = ([Path(personalities_dir)] if personalities_dir
+             else [agent_workspace() / "personalities", repo_root() / "personalities"])
+    return sorted({p.stem.lower() for root in roots if root.exists()
+                   for p in root.glob("*.md") if p.is_file()})
 
 
 def personality_slash_commands(

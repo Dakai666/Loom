@@ -29,6 +29,9 @@ from pathlib import Path
 
 import pytest
 
+# #702 S1b: the workspace these tests build is Loom Agent's home.
+pytestmark = pytest.mark.usefixtures("home_is_ws")
+
 from loom.autonomy.circadian import room
 from loom.autonomy.circadian import state as st
 from loom.autonomy.circadian.lifecycle import CircadianConfig

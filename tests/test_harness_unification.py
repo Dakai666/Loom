@@ -15,6 +15,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+# #702 S1b: no agent home here: this module tests the session workspace's boundary.
+pytestmark = pytest.mark.usefixtures("absent_home")
+
 from loom.core.harness.middleware import (
     BlastRadiusMiddleware, MiddlewarePipeline,
     ToolCall, ToolResult,

@@ -24,6 +24,9 @@ from types import SimpleNamespace
 
 import pytest
 
+# #702 S1b: no agent home here: this module tests the session workspace's boundary.
+pytestmark = pytest.mark.usefixtures("absent_home")
+
 from loom.core.harness.approval import delegated_post
 from loom.core.harness.mode import (
     DEFAULT_MODE,

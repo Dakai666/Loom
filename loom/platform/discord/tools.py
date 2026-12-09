@@ -104,8 +104,11 @@ def make_send_discord_file_tool(client: discord.Client, thread_id: int, workspac
         if not filepath:
             return ToolResult(call.id, call.tool_name, False, error="Missing 'filepath'.")
 
-        target_path = (workspace / filepath).resolve()
-        if not target_path.is_relative_to(workspace):
+        # A life turn's relative paths are at Loom Agent's home (#702 S1b).
+        from loom.core.agent_workspace import turn_base
+        base = turn_base(call.origin, workspace).resolve()
+        target_path = (base / filepath).resolve()
+        if not target_path.is_relative_to(base):
             return ToolResult(call.id, call.tool_name, False, error="Cannot access files outside the workspace.")
 
         if not target_path.exists() or not target_path.is_file():
@@ -667,10 +670,13 @@ def make_create_discord_forum_post_tool(
 
         # Resolve workspace-relative files up front — reject escapes before we
         # publish anything (a half-created post would be worse).
+        # The morning briefing posts news/current/… from home (#702 S1b).
+        from loom.core.agent_workspace import turn_base
+        base = turn_base(call.origin, workspace).resolve()
         file_paths: list[Path] = []
         for rel in call.args.get("files", []) or []:
-            target = (workspace / str(rel)).resolve()
-            if not target.is_relative_to(workspace):
+            target = (base / str(rel)).resolve()
+            if not target.is_relative_to(base):
                 return ToolResult(
                     call.id, call.tool_name, False,
                     error=f"Cannot attach files outside the workspace: {rel}",

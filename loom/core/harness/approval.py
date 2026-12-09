@@ -146,7 +146,8 @@ _DOC_SUFFIXES = frozenset({".md", ".markdown", ".txt", ".rst", ".csv"})
 # Documents that steer an agent's behaviour are control, not content.
 # SKILL.md carries precondition_checks and tells the agent how to use tools.
 _CONTROL_NAMES = frozenset({"agent.md", "soul.md", "agents.md", "claude.md", "skill.md"})
-# Q2: Loom Agent's own journal and daily weave (loom/autonomy/circadian).
+# Q2: Loom Agent's own journal and daily weave (loom/autonomy/circadian),
+# at her home (#702 S1b), never a same-named folder in the project.
 _PERSONAL_CONTENT = (
     PurePosixPath("autonomy/circadian/journal"),
     PurePosixPath("autonomy/circadian/daily_weave"),
@@ -180,30 +181,69 @@ def _secret_like(text: str) -> bool:
     return False
 
 
-def _workspace_relative(raw: str, workspace: Path) -> PurePosixPath | None:
-    """*raw* resolved (symlinks followed) relative to the workspace, or None."""
-    ws = workspace.resolve()
+def _home() -> Path:
+    from loom.core.agent_workspace import agent_workspace
+
+    return agent_workspace()
+
+
+def _roots(workspace: Path) -> list[Path]:
+    """The places a call may reach as "inside" (#702 S1b): *workspace*
+    (the turn's base) and Loom Agent's home, the deeper one first so a
+    home inside the project is still known as home."""
+    roots = list(dict.fromkeys((workspace.resolve(), _home())))
+    return sorted(roots, key=lambda r: len(r.parts), reverse=True)
+
+
+def _locate(raw: str, workspace: Path) -> tuple[Path, PurePosixPath] | None:
+    """*raw* resolved (symlinks followed): the root it is inside and the
+    path relative to that root, or None outside every root. A relative
+    *raw* resolves in *workspace*."""
     p = Path(raw)
-    resolved = p.resolve() if p.is_absolute() else (ws / p).resolve()
+    resolved = p.resolve() if p.is_absolute() else (workspace.resolve() / p).resolve()
+    for root in _roots(workspace):
+        try:
+            return root, PurePosixPath(resolved.relative_to(root).as_posix())
+        except ValueError:
+            continue
+    return None
+
+
+def _workspace_relative(raw: str, workspace: Path) -> PurePosixPath | None:
+    """*raw* resolved (symlinks followed) relative to the root that holds
+    it (the workspace or Loom Agent's home), or None outside both."""
+    found = _locate(raw, workspace)
+    return found[1] if found is not None else None
+
+
+def _at_home(raw: str, workspace: Path) -> PurePosixPath | None:
+    """*raw* relative to Loom Agent's home, by its resolved and its literal
+    path alike (a link at home must not exempt a file elsewhere), else None."""
+    home = _home()
+    p = Path(raw)
+    lexical = Path(os.path.normpath(p if p.is_absolute() else workspace.resolve() / p))
     try:
-        return PurePosixPath(resolved.relative_to(ws).as_posix())
+        rel = lexical.relative_to(home)
+        lexical.resolve().relative_to(home)
     except ValueError:
         return None
+    return PurePosixPath(rel.as_posix())
 
 
 def _location_refusal(raw: str, workspace: Path, *, allow: tuple[str, ...] = (),
                       hidden_ok: bool = False) -> str | None:
-    """Whether the literal path *raw* is outside the workspace, hidden or
-    credential-named. *allow* drops words from the credential check
-    (``.db`` for a database sqlite3 opens read-only). ``hidden_ok``: a
-    hidden part is fine when it is a project-config name in
-    ``_HIDDEN_READABLE`` (``.github/``, ``.gitignore``…). Any other hidden
-    path still asks: ``.docker/config.json``, ``.pgpass``, ``.netrc``,
-    ``.npmrc`` hold credentials in formats the name and content checks
-    miss (#703 review)."""
-    rel = _workspace_relative(raw, workspace)
-    if rel is None:
+    """Whether the literal path *raw* is outside the workspace and Loom
+    Agent's home, hidden or credential-named. *allow* drops words from the
+    credential check (``.db`` for a database sqlite3 opens read-only).
+    ``hidden_ok``: a hidden part is fine when it is a project-config name
+    in ``_HIDDEN_READABLE`` (``.github/``, ``.gitignore``…). Any other
+    hidden path still asks: ``.docker/config.json``, ``.pgpass``,
+    ``.netrc``, ``.npmrc`` hold credentials in formats the name and content
+    checks miss (#703 review)."""
+    found = _locate(raw, workspace)
+    if found is None:
         return "outside_workspace"
+    root, rel = found
     hidden = [part.lower() for part in rel.parts if part.startswith(".")]
     if hidden and not (hidden_ok and all(part in _HIDDEN_READABLE for part in hidden)):
         return "hidden_path"
@@ -211,10 +251,12 @@ def _location_refusal(raw: str, workspace: Path, *, allow: tuple[str, ...] = (),
     # document must not hide the credential path (nor the reverse).
     lexical = Path(raw) if Path(raw).is_absolute() else workspace.resolve() / raw
     names = [str(rel)]
-    try:
-        names.append(str(lexical.relative_to(workspace.resolve())))
-    except ValueError:
-        pass  # an alternate workspace spelling; the resolved name is checked
+    for base in _roots(workspace):
+        try:
+            names.append(str(lexical.relative_to(base)))
+            break
+        except ValueError:
+            continue  # an alternate spelling; the resolved name is checked
     for name in names:
         name = name.lower()
         for word in allow:
@@ -248,15 +290,21 @@ def _holds_secret(raw: str, workspace: Path) -> bool:
 
 
 def _personal_rhythm(raw: str, workspace: Path) -> bool:
-    """Only the canonical personal rhythm, without aliases or redirection.
+    """Only the canonical personal rhythm at Loom Agent's home (#702 S1b),
+    without aliases or redirection.
 
-    Both the literal workspace path and its resolved target must agree: a
-    symlink at rhythm.toml must never exempt a policy file elsewhere.
+    Both the literal path and its resolved target must agree: a symlink at
+    rhythm.toml must never exempt a policy file elsewhere.
     """
-    ws = workspace.resolve()
-    target = ws / raw
-    expected = ws / _PERSONAL_RHYTHM
+    target = workspace.resolve() / raw
+    expected = _home() / _PERSONAL_RHYTHM
     return target == expected and target.resolve() == expected
+
+
+def _personal_content(raw: str, workspace: Path) -> bool:
+    """Her journal or daily weave at home (#702 S1b)."""
+    rel = _at_home(raw, workspace)
+    return rel is not None and any(rel == p or rel.is_relative_to(p) for p in _PERSONAL_CONTENT)
 
 
 def _policy_path(raw: str, workspace: Path) -> bool:
@@ -279,7 +327,7 @@ def _write_rule(call: Any, workspace: Path) -> RuleDecision:
         return RuleDecision(RuleOutcome.ALLOW, "personal_content")
     if rel.name.lower() in _CONTROL_NAMES or rel.suffix.lower() not in _DOC_SUFFIXES:
         return _refuse("control_file")
-    if any(rel == p or rel.is_relative_to(p) for p in _PERSONAL_CONTENT):
+    if _personal_content(raw, workspace):
         return RuleDecision(RuleOutcome.ALLOW, "personal_content")
     return RuleDecision(RuleOutcome.REVIEW, "workspace_document")
 
@@ -891,9 +939,135 @@ def _bash_rule(call: Any, workspace: Path) -> RuleDecision:
     effect, reason = classify_shell(command, workspace)
     if effect is Effect.READ:
         return RuleDecision(RuleOutcome.ALLOW, reason)
+    if home_shell(command, workspace):
+        return RuleDecision(RuleOutcome.ALLOW, "home_shell")
     if effect is Effect.ASK:
         return _refuse(reason)
     return RuleDecision(RuleOutcome.REVIEW, reason)
+
+
+# ---------------------------------------------------------------------------
+# Home shell (#702 S1b): DK's rule. In her own home Loom Agent's shell needs
+# no one's word; touching code or anything outside it follows the rules above.
+# ---------------------------------------------------------------------------
+
+# Programs whose whole effect on files is what their path arguments name.
+_HOME_WRITERS = frozenset({"mkdir", "cp", "mv", "rm", "rmdir", "touch", "tee"})
+# Readers the rules know, minus those that reach the network or history.
+_HOME_READERS = frozenset(_SHELL_RULES) - {"git", "gh", "curl", "sqlite3", "command"}
+_HOME_SCAN_LIMIT = 2000
+
+
+def _home_protected(target: Path) -> bool:
+    """Whether a shell write, move or delete of *target* (inside home) would
+    reach what guards her: a skill (code, ``SKILL.md`` ``allows``, checks:
+    DK reviews those), a control document (SOUL.md, Agent.md…), a policy
+    file (``*.toml`` but the personal rhythm), or a hidden or credential
+    path such as ``.env``. A directory counts when anything under it does."""
+    home = _home()
+
+    def one(path: Path) -> bool:
+        try:
+            rel = PurePosixPath(path.relative_to(home).as_posix())
+        except ValueError:
+            return True
+        if not rel.parts:
+            return True  # home itself
+        if rel.parts[0].lower() == "skills" or path.is_symlink():
+            return True
+        if any(part.startswith(".") for part in rel.parts) or _secret_like(str(rel).lower()):
+            return True
+        if rel.name.lower() in _CONTROL_NAMES:
+            return True
+        return rel.suffix.lower() in _POLICY_SUFFIXES and rel != _PERSONAL_RHYTHM
+
+    lexical = Path(os.path.normpath(target))
+    if one(lexical):
+        return True
+    if lexical.is_dir() and not lexical.is_symlink():
+        seen = 0
+        for root, dirs, files in os.walk(lexical, followlinks=False):
+            for name in dirs + files:
+                seen += 1
+                if seen > _HOME_SCAN_LIMIT or one(Path(root) / name):
+                    return True
+    return False
+
+
+def _home_word(word: Word, cwd: Path, *, writes: bool) -> bool:
+    """Whether *word*, as a path bash may open, lies inside home: literal
+    and resolved, every glob match too, not hidden or credential-named, and
+    (``writes``) not :func:`_home_protected`. A word that is not path-like
+    (a pattern, a message) passes."""
+    if word.expands:
+        return False
+    text = word.text
+    if m := _KEY_VALUE.fullmatch(text):
+        text = m.group(1)
+    if not text or not (writes or word.glob or _path_like(text, cwd)):
+        return True
+    targets = [text]
+    if word.glob:
+        targets = [str(cwd / m) for m in _glob.glob(text, root_dir=cwd)] or [text]
+    for t in targets:
+        full = Path(os.path.normpath(Path(t) if Path(t).is_absolute() else cwd / t))
+        if _at_home(str(full), cwd) is None:
+            return False
+        if _location_refusal(str(full), _home()) is not None:
+            return False
+        if writes and _home_protected(full):
+            return False
+    return True
+
+
+def home_shell(command: str, workspace: Path) -> bool:
+    """Whether every part of *command* only reads, writes, moves or deletes
+    inside Loom Agent's home (#702 S1b), with programs whose effect the
+    rules know: the readers above and ``mkdir cp mv rm rmdir touch tee``,
+    plus redirections. Interpreters and scripts are not among them: she
+    can write files at home, so running one would bypass every guard;
+    her skills' scripts run on their ``allows.exec`` grants. What guards
+    her stays out of reach (:func:`_home_protected`), and ``.env`` stays
+    unreadable (hidden and credential paths)."""
+    home = _home()
+    if not home.is_dir():
+        return False
+    segments = parse_shell(command)
+    if not segments:
+        return False
+    cwd = workspace.resolve()
+    for i, seg in enumerate(segments):
+        if seg.words[:1] and seg.words[0].text == "cd":
+            step = _cd_step(segments, i, cwd, workspace)
+            if isinstance(step, str):
+                return False
+            cwd = step
+            continue
+        for op, target in seg.redirects:
+            if target is None or target.text == "/dev/null":
+                continue
+            if not _home_word(target, cwd, writes=op in (">", ">>")):
+                return False
+        if not seg.words:
+            continue
+        head, args = seg.words[0], seg.words[1:]
+        if head.glob or head.expands or "/" in head.text:
+            return False
+        program = head.text
+        if program in _HOME_WRITERS:
+            flags, operands = _flags(args)
+            if program in ("cp", "mv") and _has_flag(flags, frozenset({"-t", "--target-directory"})):
+                return False
+            if not all(_home_word(w, cwd, writes=True) for w in operands):
+                return False
+            continue
+        if program not in _HOME_READERS:
+            return False
+        if _SHELL_RULES[program](args, cwd)[0] is not Effect.READ:
+            return False
+        if not all(_home_word(w, cwd, writes=False) for w in _flags(args)[1]):
+            return False
+    return True
 
 
 # tool name → (resource its scope requirement names, rule)
@@ -1500,11 +1674,10 @@ def _hard_word(word: Word, cwd: Path, workspace: Path | None = None, *,
             absolute = str(cwd / target)
             if _policy_path(absolute, policy_ws):
                 return "policy_file"
-            if workspace is not None and (rel := _workspace_relative(
-                    target if Path(target).is_absolute() else str(cwd / target), workspace)):
+            if workspace is not None and _skill_guard_at(
+                    target if Path(target).is_absolute() else str(cwd / target), workspace, None):
                 # A shell edit of SKILL.md cannot show which part changed.
-                if _skill_guard(rel, workspace, None):
-                    return "skill_guard"
+                return "skill_guard"
             if _holds_secret(target, cwd):
                 return "credential_content"
     return None
@@ -1580,6 +1753,13 @@ def _skill_guard(rel: PurePosixPath, workspace: Path, content: str | None) -> bo
     return any(ref.rsplit(".", 1)[0].lower() == name.stem for ref in refs)
 
 
+def _skill_guard_at(raw: str, workspace: Path, content: str | None) -> bool:
+    """:func:`_skill_guard` for *raw* in whichever root holds it: the
+    workspace or Loom Agent's home (#702 S1b), each with its ``skills/``."""
+    found = _locate(raw, workspace)
+    return found is not None and _skill_guard(found[1], found[0], content)
+
+
 def protected_write_target(rel: PurePosixPath, workspace: Path) -> str | None:
     """The hard guardrail a write to workspace path *rel* would cross by
     its location or name alone, or None: outside the workspace, hidden or
@@ -1592,7 +1772,7 @@ def protected_write_target(rel: PurePosixPath, workspace: Path) -> str | None:
         return "policy_file"
     if rel.name.lower() in _CONTROL_NAMES:
         return "control_file"
-    if _skill_guard(rel, workspace, None):
+    if _skill_guard_at(str(rel), workspace, None):
         return "skill_guard"
     return None
 
@@ -1801,7 +1981,7 @@ def hard_boundary(
         rel = _workspace_relative(raw, workspace)
         if rel is not None and (
                 _routine_skill_script(rel, perm, workspace)
-                or _skill_guard(rel, workspace, content if isinstance(content, str) else None)):
+                or _skill_guard_at(raw, workspace, content if isinstance(content, str) else None)):
             return "skill_guard"
     elif name == "web_search" or _declared_effect(request) == "public_search":
         query = call.args.get("query")
@@ -2244,8 +2424,12 @@ class ApprovalClassifier:
         self, call: Any, request: ScopeRequest | None, verdict: PermissionVerdict,
         mode: PermissionMode = PermissionMode.SAFE,
     ) -> ApprovalDecision:
+        from loom.core.agent_workspace import turn_base
+
         from .middleware import UNATTENDED_ORIGINS
         attended = call.origin not in UNATTENDED_ORIGINS
+        # #702 S1b: a life turn's paths are relative to home.
+        workspace = turn_base(call.origin, self._workspace)
         # 自理 (#704 S3): Loom Agent's everyday tools run by rule when DK is
         # present, after the hard guardrails and inside any routine ceiling.
         # Unattended, a tool its program does not declare is outside the
@@ -2253,17 +2437,17 @@ class ApprovalClassifier:
         if mode is PermissionMode.SELF and attended and (code := _everyday_tool(call.tool_name, request)):
             if self._past_routine_ceiling(request, verdict):
                 return ApprovalDecision(False, "rule-refuse: scope_ceiling")
-            if hard := hard_boundary(call, request, verdict, self._perm, self._workspace,
+            if hard := hard_boundary(call, request, verdict, self._perm, workspace,
                                      declared=True):
                 return ApprovalDecision(False, f"hard: {hard}")
             return ApprovalDecision(True, f"rule-allow: {code}")
-        rule = classify_rules(call, request, verdict, self._perm, self._workspace)
+        rule = classify_rules(call, request, verdict, self._perm, workspace)
         if (rule.outcome is RuleOutcome.REFUSE and mode is PermissionMode.SELF and attended
                 and rule.reason in _UNKNOWN_REASONS
                 and (call.tool_name != "run_bash" or _unknown_shell_reviewable(
-                    str(call.args.get("command", "")), self._workspace))
+                    str(call.args.get("command", "")), workspace))
                 and not self._past_routine_ceiling(request, verdict)
-                and hard_boundary(call, request, verdict, self._perm, self._workspace,
+                and hard_boundary(call, request, verdict, self._perm, workspace,
                                   declared=True) is None):
             # 自理 (#704 S3): what the rules do not know goes to Luna against
             # the trusted intent instead of to DK; abstain still asks.
@@ -2293,7 +2477,7 @@ class ApprovalClassifier:
         if rule.outcome is RuleOutcome.ALLOW:
             # Every rule allow, reads included, meets the hard boundary
             # before it runs (#707 round 4).
-            if hard := hard_boundary(call, request, verdict, self._perm, self._workspace):
+            if hard := hard_boundary(call, request, verdict, self._perm, workspace):
                 return ApprovalDecision(False, f"hard: {hard}")
             return ApprovalDecision(True, f"rule-allow: {rule.reason}")
         return await self._review(call, rule.reason, context)

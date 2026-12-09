@@ -3,6 +3,9 @@ from types import SimpleNamespace
 
 import pytest
 
+# #702 S1b: the workspace these tests build is Loom Agent's home.
+pytestmark = pytest.mark.usefixtures("home_is_ws")
+
 from loom.autonomy.chime import ChimeRequest
 from loom.autonomy.circadian.room import load_room
 from loom.core.harness.mode import PermissionMode

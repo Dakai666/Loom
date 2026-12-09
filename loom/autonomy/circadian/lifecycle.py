@@ -22,6 +22,8 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from loom.core.agent_workspace import workspace_path
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
@@ -690,7 +692,7 @@ def _yesterday_applied_proposals(
     A list since #583: the tool may run more than once a day (a morning fix
     plus the evening plan). Empty when no clean revision happened; an
     unreadable artifact is kept as ``None`` (#586)."""
-    applied_dir = PROPOSALS_DIR / APPLIED_SUBDIR
+    applied_dir = workspace_path(PROPOSALS_DIR) / APPLIED_SUBDIR
     return load_proposals_for_date(_yesterday_str(tz), applied_dir, tz)
 
 
@@ -735,7 +737,7 @@ def _yesterday_revision_report(tz: str) -> str | None:
         )
 
     parked = load_proposals_for_date(
-        _yesterday_str(tz), PROPOSALS_DIR / CONFLICTS_SUBDIR, tz,
+        _yesterday_str(tz), workspace_path(PROPOSALS_DIR) / CONFLICTS_SUBDIR, tz,
     )
     if parked:
         blocks = "\n\n".join(

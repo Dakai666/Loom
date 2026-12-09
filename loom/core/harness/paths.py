@@ -11,16 +11,17 @@ import hashlib
 from pathlib import Path
 
 
-def resolve_workspace_path(raw: str, workspace: Path) -> Path:
+def resolve_workspace_path(raw: str, workspace: Path, *, session: Path | None = None) -> Path:
     """Resolve a raw path string strictly relative to workspace.
 
     - Escaping paths (e.g. ../../Windows) are rerouted back inside workspace
       to safely contain prompt injection and path traversal attempts.
     - An absolute path inside Loom Agent's own workspace (#702 S1) is kept:
-      her identity and config moved there out of the checkout, and she must
-      still reach them. Relative paths always mean the session workspace.
-      This reaches no more than before the move; approval still treats the
-      agent workspace as outside the session workspace and asks.
+      her identity, config and life live there, and she must reach them
+      from any project. Relative paths mean *workspace*.
+    - *session*: the session workspace, when *workspace* is the base of a
+      life turn (home, #702 S1b). An absolute path inside it is kept too,
+      so a life turn reaches the project by absolute path as before.
     """
     from loom.core.agent_workspace import agent_workspace
 
@@ -30,12 +31,22 @@ def resolve_workspace_path(raw: str, workspace: Path) -> Path:
 
     if resolved.is_relative_to(workspace):
         return resolved  # Check passed, securely inside workspace
-    if p.is_absolute() and resolved.is_relative_to(agent_workspace()):
+    if p.is_absolute() and (resolved.is_relative_to(agent_workspace()) or (
+            session is not None and resolved.is_relative_to(session.resolve()))):
         return resolved
     # Reroute: strip root/drive and forcibly place under workspace
     # e.g. /etc/passwd → workspace/etc/passwd, C:\Windows → workspace\Windows
     parts = resolved.parts[1:]
     return (workspace / Path(*parts)).resolve()
+
+
+def resolve_turn_path(raw: str, origin: str | None, session: Path) -> Path:
+    """*raw* as a call from a turn of *origin* names it: relative to the
+    turn's base (home for Loom Agent's life turns, #702 S1b), absolute
+    paths kept inside the base, the session workspace or home."""
+    from loom.core.agent_workspace import turn_base
+
+    return resolve_workspace_path(raw, turn_base(origin, session), session=session)
 
 
 ABSENT = None

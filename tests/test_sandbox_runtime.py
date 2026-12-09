@@ -266,6 +266,7 @@ class TestProfileSelectionAndMerge:
             "/repo",
             "/private/tmp",
             str(Path.home() / ".cache/gh"),
+            str(agent_workspace()),  # her home: life turns run there (#702 S1b)
         ]
         assert payload["network"]["allowedDomains"] == [
             "api.github.com",
@@ -311,7 +312,8 @@ class TestToSrtJson:
     def test_dot_left_alone_when_no_workspace(self):
         s = SandboxSettings(allow_write=["."])
         payload = s.to_srt_json(workspace=None)
-        assert payload["filesystem"]["allowWrite"] == ["."]
+        from loom.core.agent_workspace import agent_workspace
+        assert payload["filesystem"]["allowWrite"] == [".", str(agent_workspace())]
 
 
 # ---------------------------------------------------------------------------

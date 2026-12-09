@@ -177,7 +177,9 @@ class TestValidation:
 class TestJournalPath:
     @pytest.mark.live_circadian_dirs
     def test_default_base(self):
-        assert journal_path_for("2026-05-28") == DEFAULT_JOURNAL_DIR / "2026-05-28.md"
+        # At Loom Agent's home, not the launch cwd (#702 S1b).
+        from loom.core.agent_workspace import agent_workspace
+        assert journal_path_for("2026-05-28") == agent_workspace() / DEFAULT_JOURNAL_DIR / "2026-05-28.md"
 
     def test_custom_base(self, tmp_path):
         p = journal_path_for("2026-05-28", tmp_path / "j")

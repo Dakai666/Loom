@@ -19,7 +19,6 @@ _tz_module._USER_ZONE = zoneinfo.ZoneInfo("UTC")
 import pytest
 from pathlib import Path
 
-import loom.autonomy.circadian.journal as _journal_module
 
 
 @pytest.fixture(autouse=True)
@@ -33,28 +32,14 @@ def _isolate_log_once(monkeypatch):
 def pytest_configure(config):
     config.addinivalue_line(
         "markers",
-        "live_circadian_dirs: keep the shipped journal/dreams default dirs "
-        "(for tests that assert the defaults themselves; must not write)",
+        "live_circadian_dirs: asserts the shipped journal/dreams default dirs "
+        "themselves (must not write)",
     )
 
 
-@pytest.fixture(autouse=True)
-def _isolate_circadian_dirs(request, tmp_path, monkeypatch):
-    """Redirect the circadian journal/dreams default dirs into ``tmp_path``.
-
-    Those defaults are relative to the repo cwd — i.e. the agent's LIVE runtime
-    tree. Code paths that take no dir argument (the daemon's
-    ``_run_scheduled_*`` hooks) otherwise append fake reports into the real
-    dream file on every suite run (#528, seen 2026-09-13).
-    """
-    if request.node.get_closest_marker("live_circadian_dirs"):
-        return
-    monkeypatch.setattr(
-        _journal_module, "DEFAULT_DREAMS_DIR", tmp_path / "autonomy/circadian/dreams",
-    )
-    monkeypatch.setattr(
-        _journal_module, "DEFAULT_JOURNAL_DIR", tmp_path / "autonomy/circadian/journal",
-    )
+# The circadian journal/dreams defaults (#528) resolve at Loom Agent's home
+# since #702 S1b, which ``_isolate_agent_workspace`` points at ``tmp_path``:
+# code paths that take no dir argument write there, never into the live tree.
 
 
 import loom.core.cognition.distillation as _distillation_module
@@ -164,3 +149,35 @@ def _isolate_agent_workspace(tmp_path, monkeypatch):
     ``tmp_path``, which is also where tests that chdir write a loom.toml or
     SOUL.md, so they keep finding them."""
     monkeypatch.setenv("LOOM_WORKSPACE", str(tmp_path))
+
+
+@pytest.fixture
+def absent_home(tmp_path_factory, monkeypatch):
+    """No Loom Agent home: ``LOOM_WORKSPACE`` names a directory that does
+    not exist, beside (not above) the test's ``tmp_path``.
+
+    Since #702 S1b approval treats her home as inside, and her life turns
+    (chime, autonomy) run there when it exists. Modules that test the
+    session-workspace boundary with those origins use this, so their
+    ``../outside`` is outside and their chime turns stay in the workspace
+    they built. Tests of home itself use ``home_dir``."""
+    home = tmp_path_factory.mktemp("no-home") / "agent-home"
+    monkeypatch.setenv("LOOM_WORKSPACE", str(home))
+    return home
+
+
+@pytest.fixture
+def home_dir(tmp_path_factory, monkeypatch):
+    """A Loom Agent home that exists, beside (not above) ``tmp_path``."""
+    home = tmp_path_factory.mktemp("agent-home")
+    monkeypatch.setenv("LOOM_WORKSPACE", str(home))
+    return home.resolve()
+
+
+@pytest.fixture
+def home_is_ws(tmp_path, monkeypatch):
+    """Loom Agent's home is ``tmp_path / "ws"``, the workspace the
+    approval ``Env`` builds (#702 S1b): her skills, schedules and news live
+    at home and her life turns (chime, autonomy) run there."""
+    monkeypatch.setenv("LOOM_WORKSPACE", str(tmp_path / "ws"))
+    return tmp_path / "ws"

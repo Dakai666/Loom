@@ -79,9 +79,11 @@ def _hash_schedule_registry(sched_cfg: dict) -> str:
 
 
 def _registry_path() -> Path:
-    """``autonomy/schedules.toml`` in the session workspace (the launch cwd),
-    beside rhythm.toml and room.toml (#702 S1 keeps autonomy/ there)."""
-    return (Path.cwd() / DEFAULT_SCHEDULES_PATH).resolve()
+    """``autonomy/schedules.toml`` at Loom Agent's home, beside rhythm.toml
+    and room.toml (#702 S1b), whatever the daemon's cwd."""
+    from loom.core.agent_workspace import workspace_path
+
+    return workspace_path(DEFAULT_SCHEDULES_PATH).resolve()
 
 
 def _resolve_attachments(
@@ -563,8 +565,11 @@ class AutonomyDaemon:
             else:
                 logger.info("[autonomy] trigger=%s — completed (%d chars)", plan.trigger_name, len(response))
 
+            from loom.core.agent_workspace import turn_base
+
+            # A schedule's outputs are where its turn wrote them: home.
             attachments = _resolve_attachments(
-                self._session.workspace,
+                turn_base("autonomy", self._session.workspace),
                 plan.context.get("attach_outputs", []),
                 turn_start,
             )
@@ -648,10 +653,7 @@ class AutonomyDaemon:
                 path, path,
             )
 
-        # loom.toml lives in the agent workspace now (#702 S1), but the
-        # registry stays in the session workspace with the rest of
-        # autonomy/ (rhythm, room, journal) until the slice that moves them
-        # together, so resolve it the way load_rhythm/load_room do.
+        # The registry lives at home with the rest of autonomy/ (#702 S1b).
         sched_path = _registry_path()
         mcp_servers = {
             s["name"].strip()

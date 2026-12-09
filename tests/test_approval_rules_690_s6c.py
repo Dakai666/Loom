@@ -24,6 +24,9 @@ from __future__ import annotations
 
 import pytest
 
+# #702 S1b: no agent home here: this module tests the session workspace's boundary.
+pytestmark = pytest.mark.usefixtures("absent_home")
+
 from loom.core.harness.approval import describe_note
 from loom.core.harness.mode import PermissionMode
 from loom.core.harness.scope import ConfirmDecision

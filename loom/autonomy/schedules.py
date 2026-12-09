@@ -30,6 +30,8 @@ import tomllib
 from collections.abc import Collection
 from pathlib import Path
 
+from loom.core.agent_workspace import workspace_path
+
 from loom.autonomy.permission_names import (
     configured_mcp_servers,
     warn_allowed_tool_drift,
@@ -61,7 +63,7 @@ def load_schedules(
     array is coerced to ``[]`` with a warning; non-table entries inside an array
     are skipped individually so one typo never silences the rest of the file.
     """
-    p = path or DEFAULT_SCHEDULES_PATH
+    p = path or workspace_path(DEFAULT_SCHEDULES_PATH)
     if not p.exists():
         logger.info(
             "[autonomy] schedule registry not found at %s — daemon runs with no schedules",

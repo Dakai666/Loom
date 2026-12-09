@@ -346,7 +346,7 @@ class SandboxSettings:
             "filesystem": {
                 "allowRead": _expand(self.allow_read),
                 "denyRead": _with_agent_env(_expand(self.deny_read)),
-                "allowWrite": _expand(self.allow_write),
+                "allowWrite": _with_agent_home(_expand(self.allow_write)),
                 "denyWrite": _expand(self.deny_write),
             },
             "network": {
@@ -368,6 +368,15 @@ def _with_agent_env(deny: list[str]) -> list[str]:
 
     env = str(agent_workspace() / ".env")
     return deny if env in deny else [*deny, env]
+
+
+def _with_agent_home(allow: list[str]) -> list[str]:
+    """Loom Agent's life turns run at home (#702 S1b): it is writable
+    wherever she was launched. Her ``.env`` stays in ``denyRead``."""
+    from loom.core.agent_workspace import agent_workspace
+
+    home = str(agent_workspace())
+    return allow if home in allow else [*allow, home]
 
 
 def srt_available() -> bool:

@@ -180,7 +180,7 @@ async def test_bound_skill_load_keeps_explicit_narrowing(tmp_path):
 from tests.test_approval_classifier_690_s6 import ledger, _no_network  # noqa: F401,E402
 
 
-async def test_loaded_allows_reaches_real_harness(tmp_path, ledger, monkeypatch):
+async def test_loaded_allows_reaches_real_harness(tmp_path, ledger, monkeypatch, home_is_ws):  # #702 S1b: env.ws is her home
     from loom.core.harness.permissions import ToolCapability
     from tests.test_permission_mode_704 import _env
     from tests.test_single_decision_704_s3 import _call, _register

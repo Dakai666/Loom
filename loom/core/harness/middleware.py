@@ -562,13 +562,14 @@ class LegitimacyGuardMiddleware(Middleware):
         fired this turn."""
         return self._probed_this_turn
 
-    def _resolve(self, raw: str) -> Path | None:
+    def _resolve(self, raw: str, origin: str | None = None) -> Path | None:
         # The path exactly as the file tools resolve it: no strip, so
-        # " a.md" is the file the tool would write (#711 review).
-        from .paths import resolve_workspace_path
+        # " a.md" is the file the tool would write (#711 review); relative
+        # to the turn's base (home for a life turn, #702 S1b).
+        from .paths import resolve_turn_path
         if not isinstance(raw, str) or not raw.strip():
             return None
-        return resolve_workspace_path(raw, self._workspace or Path.cwd())
+        return resolve_turn_path(raw, origin, self._workspace or Path.cwd())
 
     @classmethod
     def _extract_bash_path(cls, command: str) -> str | None:
@@ -683,13 +684,13 @@ class LegitimacyGuardMiddleware(Middleware):
             if not result.success:
                 return result
             for raw in paths:
-                target = self._resolve(raw)
+                target = self._resolve(raw, call.origin)
                 if target is not None:
                     self._known[str(target)] = file_digest(target)
             return result
 
         raw_target = call.args.get("path", "")
-        target = self._resolve(raw_target if isinstance(raw_target, str) else "")
+        target = self._resolve(raw_target if isinstance(raw_target, str) else "", call.origin)
         if target is None:
             return await next(call)  # no path: the schema / the tool says so
         from .paths import NOT_REGULAR
@@ -1171,10 +1172,13 @@ class BlastRadiusMiddleware(Middleware):
         failing closed when it cannot be checked."""
         if self._workspace is None:
             return "no_workspace"
+        from loom.core.agent_workspace import turn_base
+
         from .approval import hard_boundary
         try:
-            return hard_boundary(call, scope_request, verdict, self._perm, self._workspace,
-                                 declared=declared)
+            # #702 S1b: a life turn's relative paths are at home.
+            return hard_boundary(call, scope_request, verdict, self._perm,
+                                 turn_base(call.origin, self._workspace), declared=declared)
         except Exception:
             _log.exception("hard guardrail check failed; not approving")
             return "check_failed"
@@ -1191,7 +1195,9 @@ class BlastRadiusMiddleware(Middleware):
             return None
         from .skill_checks import trust_offer_for_write
         try:
-            offer = trust_offer_for_write(self._workspace, raw, content)
+            from loom.core.agent_workspace import turn_base
+
+            offer = trust_offer_for_write(turn_base(call.origin, self._workspace), raw, content)
         except Exception:
             _log.exception("skill trust offer failed; asking without one")
             return None

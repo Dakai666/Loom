@@ -10,6 +10,9 @@ import shlex
 
 import pytest
 
+# #702 S1b: no agent home here: this module tests the session workspace's boundary.
+pytestmark = pytest.mark.usefixtures("absent_home")
+
 from loom.core.harness.approval import (
     _path_like, _write_rule, hard_boundary, protected_write_target, RuleOutcome,
 )
@@ -38,8 +41,9 @@ async def _finish_permission_emits(ledger):
 
 
 @pytest.mark.parametrize("absolute", [False, True])
-async def test_personal_rhythm_chime_write_needs_no_model(tmp_path, ledger, absolute):
+async def test_personal_rhythm_chime_write_needs_no_model(tmp_path, ledger, absolute, monkeypatch):
     env = _env(tmp_path, ledger)
+    monkeypatch.setenv("LOOM_WORKSPACE", str(env.ws))  # #702 S1b: her rhythm is at home
     path = str(env.ws / RHYTHM) if absolute else RHYTHM
     result = await env.run("write_file", _write(path, '[[anchors]]\nname="rest"\n'))
     assert result.success and len(env.ran) == 1
@@ -57,8 +61,9 @@ async def test_other_toml_remains_policy_even_with_declared_write(tmp_path, ledg
 
 
 @pytest.mark.parametrize("grant", [False, True])
-async def test_personal_rhythm_still_checks_credential_content(tmp_path, ledger, grant):
+async def test_personal_rhythm_still_checks_credential_content(tmp_path, ledger, grant, monkeypatch):
     env = _env(tmp_path, ledger)
+    monkeypatch.setenv("LOOM_WORKSPACE", str(env.ws))  # #702 S1b: her rhythm is at home
     env.blast._workspace = env.ws
     if grant:
         env.perm.grant(ScopeGrant(resource="path", action="write", selector="autonomy/circadian", source="autonomy:phase"))
@@ -109,7 +114,8 @@ async def test_alias_to_personal_rhythm_does_not_expand_exemption(tmp_path, ledg
     ("echo x > loom.toml", "policy_file"),
     ("echo x > autonomy/circadian/room.toml", "policy_file"),
 ])
-def test_shell_hard_boundary_uses_exact_workspace_rhythm(tmp_path, command, expected):
+def test_shell_hard_boundary_uses_exact_workspace_rhythm(tmp_path, command, expected, monkeypatch):
+    monkeypatch.setenv("LOOM_WORKSPACE", str(tmp_path))  # #702 S1b: her rhythm is at home
     (tmp_path / "autonomy/circadian").mkdir(parents=True)
     (tmp_path / "loom.toml").write_text("x=1\n")
     (tmp_path / RHYTHM).write_text("x=1\n")

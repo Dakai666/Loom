@@ -42,6 +42,8 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from pathlib import Path
+
+from loom.core.agent_workspace import workspace_path
 from zoneinfo import ZoneInfo
 
 from loom.core.harness.middleware import ToolCall, ToolResult
@@ -50,6 +52,7 @@ from loom.core.harness.registry import ToolDefinition
 
 logger = logging.getLogger(__name__)
 
+# Relative to Loom Agent's workspace (#702 S1b), not the launch cwd.
 DEFAULT_JOURNAL_DIR = Path("autonomy/circadian/journal")
 
 # Convergent-dream reports land in their OWN dated tree, parallel to journal/.
@@ -80,7 +83,7 @@ DISTILL_LABEL = "記憶蒸餾"
 
 def journal_path_for(date_str: str, base: Path | None = None) -> Path:
     """Dated journal file for ``date_str`` (YYYY-MM-DD). One file per day."""
-    return (base or DEFAULT_JOURNAL_DIR) / f"{date_str}.md"
+    return (base or workspace_path(DEFAULT_JOURNAL_DIR)) / f"{date_str}.md"
 
 
 def dream_path_for(date_str: str, base: Path | None = None) -> Path:
@@ -89,7 +92,7 @@ def dream_path_for(date_str: str, base: Path | None = None) -> Path:
     Parallel to ``journal_path_for`` but rooted at ``dreams/`` so the
     consolidation report never shares a file with the life journal (#499).
     """
-    return (base or DEFAULT_DREAMS_DIR) / f"{date_str}.md"
+    return (base or workspace_path(DEFAULT_DREAMS_DIR)) / f"{date_str}.md"
 
 
 def _append_dated_entry(
@@ -194,7 +197,7 @@ def _append_dream_report(
     label: str, report_body: str, timezone: str, dreams_dir: Path | None,
 ) -> Path:
     """Shared writer for system dream reports in the dated ``dreams/`` tree."""
-    target_dir = dreams_dir or DEFAULT_DREAMS_DIR
+    target_dir = dreams_dir or workspace_path(DEFAULT_DREAMS_DIR)
     now = datetime.now(ZoneInfo(timezone))
     return _append_dated_entry(
         target_dir, now, label, report_body,
@@ -211,7 +214,7 @@ def make_journal_append_tool(
     ``make_weave_revise_tool`` so tests can redirect IO and so the date stamp
     follows engine timezone rather than wall-clock UTC.
     """
-    target_dir = journal_dir or DEFAULT_JOURNAL_DIR
+    target_dir = journal_dir or workspace_path(DEFAULT_JOURNAL_DIR)
 
     async def _journal_append(call: ToolCall) -> ToolResult:
         kind = str(call.args.get("kind", "")).strip()

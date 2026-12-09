@@ -30,6 +30,8 @@ import tomllib
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from loom.core.agent_workspace import workspace_path
 from typing import Any
 
 from loom.autonomy.permission_names import (
@@ -133,7 +135,7 @@ def load_programs(path: Path | None = None) -> list[Program]:
     (no menu layer), a non-table entry is skipped, a ``per_week`` that is
     neither an integer nor non-blank text is ignored.
     """
-    p = path or DEFAULT_RHYTHM_PATH
+    p = path or workspace_path(DEFAULT_RHYTHM_PATH)
     if not p.exists():
         return []
     try:
@@ -217,7 +219,7 @@ def load_rhythm(
     suffix so the cron evaluator (which keys triggers by name) sees them as
     distinct fires instead of silently collapsing them onto the first.
     """
-    p = path or DEFAULT_RHYTHM_PATH
+    p = path or workspace_path(DEFAULT_RHYTHM_PATH)
     if not p.exists():
         logger.info("[circadian] rhythm table not found at %s — engine runs with no phase anchors", p)
         return []
