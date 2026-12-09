@@ -2120,7 +2120,9 @@ async def _memory_big_dream(db: str | None, execute: bool, batch: int, max_passe
 
     cfg_path = loom_config_path() if loom_config_path().exists() else None
     console.print(f"  config   : {cfg_path or '(none — defaults)'}")
-    console.print(f"  journal  : {Path.cwd() / 'autonomy/circadian/dreams'}")
+    from loom.core.agent_workspace import workspace_path
+
+    console.print(f"  journal  : {workspace_path('autonomy/circadian/dreams')}")
     console.print(f"  model    : {model}")
     console.print("  converge : " + ("skipped" if skip_consolidation else
                   "execute" if exec_consolidation else "read-only"))
@@ -2304,13 +2306,15 @@ async def _skill_weekly(days: int, output_dir: str, no_write: bool) -> None:
     store = LedgerStore()
     await store.open()
     try:
-        from loom.core.agent_workspace import skill_roots
+        from loom.core.agent_workspace import skill_roots, workspace_path
 
         skills_roots = skill_roots()
         report = await generate_weekly_report(
             store,
             skills_roots=skills_roots,
-            output_dir=None if no_write else Path(output_dir),
+            # A relative --output-dir is at Loom Agent's home (#702 S1b),
+            # where her skill_weekly_review schedule reads it.
+            output_dir=None if no_write else workspace_path(output_dir),
             window_days=days,
             write_to_disk=not no_write,
         )
@@ -2352,14 +2356,16 @@ def workspace_path_cmd() -> None:
 @click.option("--source", type=click.Path(file_okay=False, path_type=Path), default=None,
               help="Checkout to move from (default: the one Loom runs from).")
 def workspace_migrate(do_apply: bool, source: Path | None) -> None:
-    """Move SOUL.md, Agent.md, loom.toml, .env, _archive/, backups/ out of
-    the checkout into the agent workspace. Stop Loom (CLI, Discord daemon)
-    first; it never overwrites an existing file."""
+    """Move Loom Agent's files out of the checkout into her home: identity,
+    config and keys (S1), and her life (S1b): autonomy/, local skills, her
+    personalities, news/, outputs/, diary/, reading/. Stop Loom (CLI,
+    Discord daemon) first: --apply refuses while it runs. It never
+    overwrites an existing file, and a move leaves no copy behind."""
+    from loom.core import workspace_migrate as wm
     from loom.core.agent_workspace import agent_workspace, repo_root
-    from loom.core.workspace_migrate import apply_migration, plan_migration
 
     target = agent_workspace()
-    plan = plan_migration(source or repo_root(), target)
+    plan = wm.plan_migration(source or repo_root(), target)
     click.echo(plan.describe())
     if plan.conflicts:
         raise SystemExit(1)
@@ -2368,9 +2374,36 @@ def workspace_migrate(do_apply: bool, source: Path | None) -> None:
         return
     if not plan.moves:
         return
-    backup = apply_migration(plan, target.parent / "backups")
+    if running := wm.running_loom():
+        click.echo("Loom is still running; stop it first (nothing was moved):")
+        for cmd in running:
+            click.echo(f"  {cmd}")
+        raise SystemExit(1)
+    backup = wm.apply_migration(plan, target.parent / "backups")
     click.echo(f"backup: {backup}")
     click.echo(f"moved {len(plan.moves)} item(s) into {target}")
+    click.echo("check it with: loom workspace verify")
+
+
+@workspace.command("verify")
+@click.option("--source", type=click.Path(file_okay=False, path_type=Path), default=None,
+              help="The checkout moved from (default: the one Loom runs from).")
+def workspace_verify(source: Path | None) -> None:
+    """Check the move: key files at home, no copy left at the old place,
+    the journal in one place with unique dates, ~/.loom/pursuits and the
+    databases where they were, SOUL.md / Agent.md intact, every local
+    skill's checks still trusted. Exits 1 on any failure."""
+    from loom.core.agent_workspace import agent_workspace, repo_root
+    from loom.core.workspace_migrate import verify
+
+    checks = verify(source or repo_root(), agent_workspace())
+    marks = {"ok": "ok  ", "warn": "warn", "fail": "FAIL"}
+    for c in checks:
+        click.echo(f"{marks[c.level]}  {c.what}")
+    failed = sum(c.level == "fail" for c in checks)
+    click.echo(f"{failed} failure(s)" if failed else "all checks passed")
+    if failed:
+        raise SystemExit(1)
 
 
 # ---------------------------------------------------------------------------

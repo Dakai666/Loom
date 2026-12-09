@@ -60,6 +60,8 @@ import tomllib
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from loom.core.agent_workspace import workspace_path
 from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
 
@@ -211,7 +213,7 @@ def _parse_furniture(entry: dict[str, Any], idx: int, workspace: Path | None = N
     trust = entry.get("input_trust", "external")
     if not isinstance(trust, str) or trust not in ("local", "external"):
         raise FurnitureRejected(f"furniture {name!r}: input_trust must be local or external")
-    tools, grants = _skill_boundary(name, skill, entry, workspace or Path("."))
+    tools, grants = _skill_boundary(name, skill, entry, workspace or workspace_path("."))
     if trust == "external":
         # Load-time filtering, not rejection: existing omitted fields now
         # default external and lose privileged activity scopes. Unknown tool
@@ -256,9 +258,10 @@ def load_room(path: Path | None = None, *, workspace: Path | None = None) -> Roo
     furniture is rejected without silencing the rest, and its reason lands in
     ``RoomConfig.errors`` (#708 S1: loud, never a quiet skip). Duplicate
     furniture names keep the first — they would share dedupe and schedule
-    state. Skills resolve under *workspace* (default: the working directory,
-    where furniture commands run)."""
-    p = path or DEFAULT_ROOM_PATH
+    state. Skills resolve under *workspace* (default: the folder room.toml
+    lives in, Loom Agent's home, where furniture commands run; #702 S1b),
+    then through the skill roots."""
+    p = path or workspace_path(DEFAULT_ROOM_PATH)
     if not p.exists():
         return RoomConfig()
     try:
@@ -276,13 +279,16 @@ def load_room(path: Path | None = None, *, workspace: Path | None = None) -> Roo
         logger.warning("[room] %s: enabled must be true/false; room disabled", p)
         return RoomConfig()
 
+    from loom.autonomy.skill_allows import activity_workspace
+
+    ws = activity_workspace(p, DEFAULT_ROOM_PATH, workspace)
     furniture: list[Furniture] = []
     errors: list[str] = []
     for i, e in enumerate(entries):
         try:
             if not isinstance(e, dict):
                 raise FurnitureRejected(f"furniture[{i}] is not a table")
-            f = _parse_furniture(e, i, workspace)
+            f = _parse_furniture(e, i, ws)
         except FurnitureRejected as exc:
             errors.append(str(exc))
             continue
@@ -376,16 +382,21 @@ Runner = Callable[[Furniture, datetime], Awaitable[tuple[list[Signal], datetime 
 async def run_furniture(
     furniture: Furniture, now: datetime
 ) -> tuple[list[Signal], datetime | None]:
-    """Run one furniture command from the daemon's cwd (the workspace, same
-    convention as ``rhythm.toml`` commands). Any failure — not found,
+    """Run one furniture command at Loom Agent's home (#702 S1b), where
+    room.toml lives and her life turns run, whatever the daemon's cwd.
+    ``skills/<name>/…`` as the script names the skill wherever it lives
+    (``agent_workspace.resolve_skill_argv``). Any failure — not found,
     non-zero exit, timeout, oversized output — yields no signals (logged)."""
     try:
+        from loom.core.agent_workspace import resolve_skill_argv, turn_base
         from loom.core.infra.child_env import child_env
 
+        cwd = turn_base("chime", Path.cwd())
         proc = await asyncio.create_subprocess_exec(
-            *furniture.command,
+            *resolve_skill_argv(furniture.command, cwd),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            cwd=cwd,
             env=child_env(),  # #728: python3 is Loom's interpreter
         )
     except OSError as exc:

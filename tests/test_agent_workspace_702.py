@@ -217,6 +217,8 @@ def checkout(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("LOOM_WORKSPACE", raising=False)
     monkeypatch.setattr(aw, "repo_root", lambda: repo)
+    import loom.core.workspace_migrate as wm
+    monkeypatch.setattr(wm, "running_loom", lambda: [])  # the live Loom is not this test's
     for name in ("SOUL.md", "Agent.md", "Agent.md.bak-20261111", "loom.toml",
                  "loom.toml.bak", ".env"):
         (repo / name).write_text(f"content of {name}", encoding="utf-8")
@@ -227,13 +229,21 @@ def checkout(tmp_path, monkeypatch):
     (repo / "_archive/old/x.md").write_text("x", encoding="utf-8")
     (repo / "backups/loom.toml.20261101").write_text("b", encoding="utf-8")
     (repo / "autonomy/schedules.toml").write_text("s", encoding="utf-8")
+    for d in ("loom/core", "tmp"):
+        (repo / d).mkdir(parents=True)
+    (repo / "loom/core/x.py").write_text("code", encoding="utf-8")
+    (repo / "tmp/download.json").write_text("{}", encoding="utf-8")
+    (repo / "memory.db").write_text("db", encoding="utf-8")
     return home, repo
 
 
+# S1 identity/config/keys, then S1b her life (#702).
 MOVED = ["SOUL.md", "Agent.md", "Agent.md.bak-20261111", "loom.toml", "loom.toml.bak",
-         ".env", "_archive", "backups"]
-STAYS = ["autonomy/schedules.toml", "autonomy/circadian/journal", "skills/pet-cat",
-         "news/current", "outputs"]
+         ".env", "_archive", "backups", "autonomy/schedules.toml",
+         "autonomy/circadian/journal", "news", "outputs"]
+# Code, throwaway downloads, databases; and skills/ when the checkout is
+# not a git repository (shipped cannot be told from local).
+STAYS = ["loom/core/x.py", "tmp/download.json", "memory.db", "skills/pet-cat"]
 
 
 def _migrate(*args):
@@ -250,7 +260,7 @@ def test_migrate_dry_run_lists_and_touches_nothing(checkout):
         assert f" {name}" in r.output
         assert (repo / name).exists()
     for name in STAYS:
-        assert name not in r.output
+        assert f"move file {name}" not in r.output and f"move dir  {name}" not in r.output
     assert not (home / ".loom").exists()
     assert "dry run" in r.output
 
@@ -270,7 +280,7 @@ def test_migrate_apply_backs_up_then_moves(checkout):
     assert (ws / ".env").stat().st_mode & 0o777 == 0o600
     backups = list((home / ".loom" / "backups").glob("workspace-migrate-*"))
     assert len(backups) == 1
-    assert sorted(p.name for p in backups[0].iterdir()) == sorted(MOVED)
+    assert sorted(p.name for p in backups[0].iterdir()) == sorted({n.split("/")[0] for n in MOVED})
     # Idempotent: a second run has nothing left to move.
     again = _migrate("--apply")
     assert again.exit_code == 0 and "nothing to move" in again.output

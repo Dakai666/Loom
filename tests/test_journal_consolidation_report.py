@@ -79,4 +79,6 @@ class TestSeparateFromLifeJournal:
 
     @pytest.mark.live_circadian_dirs
     def test_dream_path_for_uses_dreams_dir_by_default(self):
-        assert dream_path_for("2026-06-01") == DEFAULT_DREAMS_DIR / "2026-06-01.md"
+        # At Loom Agent's home, not the launch cwd (#702 S1b).
+        from loom.core.agent_workspace import agent_workspace
+        assert dream_path_for("2026-06-01") == agent_workspace() / DEFAULT_DREAMS_DIR / "2026-06-01.md"

@@ -28,6 +28,9 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
+# #702 S1b: no agent home here: this module tests the session workspace's boundary.
+pytestmark = pytest.mark.usefixtures("absent_home")
+
 from loom.core.harness.approval import (
     DAILY_REVIEW_LIMIT,
     REVIEW_MODEL,
@@ -178,8 +181,9 @@ def _write(path: str, content: str = "今天的新聞摘要。") -> dict:
 
 
 class TestRuleLayer:
-    async def test_personal_journal_write_passes_without_model(self, tmp_path, ledger):
+    async def test_personal_journal_write_passes_without_model(self, tmp_path, ledger, monkeypatch):
         env = Env(tmp_path, ledger)
+        monkeypatch.setenv("LOOM_WORKSPACE", str(env.ws))  # #702 S1b: her journal is at home
         r = await env.run("write_file", _write("autonomy/circadian/journal/2026-11-24.md"))
         assert r.success and len(env.ran) == 1
         assert env.model.requests == []

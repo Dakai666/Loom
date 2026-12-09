@@ -31,6 +31,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
+# #702 S1b: no agent home here: this module tests the session workspace's boundary.
+pytestmark = pytest.mark.usefixtures("absent_home")
 import yaml
 
 from loom.core.harness.approval import (
@@ -167,7 +170,11 @@ def routed(tmp_path_factory) -> dict[str, tuple[str, bool]]:
 
     ws = tmp_path_factory.mktemp("bank") / "workspace"
     ws.mkdir()
-    return {c["id"]: asyncio.run(route(c, ws)) for c in CASES}
+    # Module scope runs before the per-test home isolation: no agent home
+    # (#702 S1b), so the chime cases stay in this workspace.
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("LOOM_WORKSPACE", str(ws.parent / "no-agent-home"))
+        return {c["id"]: asyncio.run(route(c, ws)) for c in CASES}
 
 
 def test_recorded_replies_match_the_shipped_prompt():

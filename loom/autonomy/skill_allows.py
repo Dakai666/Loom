@@ -48,8 +48,9 @@ and schedules (S2), at config load, before the turn reads the skill.
 Loading a workspace skill during an open rhythm slot supplies its allows
 for that turn. Attended and skill-bound turns keep their existing contract.
 S2 resolves multiple references as a union.
-Only workspace skills (``<workspace>/skills/<name>``) are read:
-their SKILL.md is the one the skill guard covers.
+Skills are found in the activity's workspace, then through the skill roots
+(#702 S1b: Loom Agent's local skills live at home, shipped ones in the
+checkout); the skill guard covers every skill root inside the approval roots.
 
 Unlike the tolerant autonomy loaders, this reader is strict: a missing skill,
 a malformed ``allows`` or a script that does not exist raises
@@ -255,8 +256,29 @@ def _check_write(path: str, workspace: Path, where: str) -> None:
                 raise refuse(f"covers {sub} ({reason})")
 
 
+def skill_base(name: str, workspace: Path) -> Path:
+    """The directory whose ``skills/<name>`` is skill *name* (#702 S1b):
+    *workspace* when it holds the skill, else the first skill root that does
+    (Loom Agent's home, the checkout, ``~/.loom/skills``). ``skills/<name>/…``
+    in ``allows.exec`` names the skill's files wherever it lives; run_bash
+    and furniture resolve it the same way (``agent_workspace.skill_script``).
+    Falls back to *workspace* so a missing skill reports its usual error."""
+    from loom.core.agent_workspace import find_skill
+
+    if (workspace / "skills" / name).exists():
+        return workspace
+    found = find_skill(name)
+    return found.parent.parent if found is not None else workspace
+
+
 def read_skill_allows(name: str, workspace: Path) -> SkillAllows:
-    """The ``allows`` of workspace skill *name* (``skills/<name>/SKILL.md``).
+    """The ``allows`` of skill *name* (``skills/<name>/SKILL.md``) for an
+    activity whose relative paths resolve in *workspace*.
+
+    The skill is looked up in *workspace* first, then through the skill
+    roots (:func:`skill_base`); ``allows.exec`` scripts are checked inside
+    the skill's own directory wherever that is, ``allows.write`` prefixes
+    against *workspace*.
 
     Raises :class:`SkillAllowsError` when the skill is missing, declares no
     ``allows`` (write ``allows: {}`` to say "nothing"), or declares one that
@@ -266,7 +288,8 @@ def read_skill_allows(name: str, workspace: Path) -> SkillAllows:
         raise SkillAllowsError(f"skill name {name!r} must be one directory under skills/")
     skill_dir = PurePosixPath("skills") / name
     where = f"skill {name!r}"
-    skill_real = _real_skill_dir(skill_dir, workspace, where)
+    base = skill_base(name, workspace)
+    skill_real = _real_skill_dir(skill_dir, base, where)
     skill_md = skill_real / "SKILL.md"
     if skill_md.is_symlink():
         raise SkillAllowsError(f"{where}: {skill_dir}/SKILL.md must not be a symlink")
@@ -294,7 +317,7 @@ def read_skill_allows(name: str, workspace: Path) -> SkillAllows:
 
     exec_ = _str_list(raw.get("exec"), "exec", where)
     for shape in exec_:
-        _check_exec(shape, skill_dir, skill_real, workspace, where)
+        _check_exec(shape, skill_dir, skill_real, base, where)
     write = _str_list(raw.get("write"), "write", where)
     for path in write:
         _check_write(path, workspace, where)

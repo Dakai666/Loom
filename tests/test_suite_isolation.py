@@ -6,7 +6,8 @@ Suite-level isolation contract: tests never write the live circadian tree.
 or ``journal_append`` without injecting a dir — e.g. through a daemon hook that
 takes no dir argument (the since-retired calibration hook) — used to append fake
 ``cli`` / ``act-1`` reports into the live dream file (seen 2026-09-13 21:22). ``tests/conftest.py`` redirects both
-module defaults to a per-test tmp dir; these tests pin that guard.
+module defaults to a per-test tmp dir; these tests pin that guard. Since
+#702 S1b the defaults resolve at Loom Agent's home, which conftest isolates.
 """
 
 from __future__ import annotations
@@ -23,10 +24,11 @@ LIVE_JOURNAL = Path("autonomy/circadian/journal").resolve()
 
 
 def test_default_dirs_redirected_away_from_live_tree(tmp_path):
-    assert journal.DEFAULT_DREAMS_DIR.resolve() != LIVE_DREAMS
-    assert journal.DEFAULT_JOURNAL_DIR.resolve() != LIVE_JOURNAL
-    assert journal.DEFAULT_DREAMS_DIR.is_relative_to(tmp_path)
-    assert journal.DEFAULT_JOURNAL_DIR.is_relative_to(tmp_path)
+    # #702 S1b: the defaults resolve at Loom Agent's home, which conftest
+    # points at tmp_path; neither the checkout nor the live home.
+    for path in (journal.dream_path_for("2026-01-01"), journal.journal_path_for("2026-01-01")):
+        assert path.parent.resolve() not in (LIVE_DREAMS, LIVE_JOURNAL)
+        assert path.resolve().is_relative_to(tmp_path.resolve())
 
 
 def test_default_append_lands_in_tmp(tmp_path):

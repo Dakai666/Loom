@@ -27,6 +27,9 @@ from pathlib import Path
 
 import pytest
 
+# #702 S1b: the workspace these tests build is Loom Agent's home.
+pytestmark = pytest.mark.usefixtures("home_is_ws")
+
 from loom.autonomy import skill_allows
 from loom.autonomy.chime import ChimeRequest
 from loom.autonomy.schedules import load_schedules
@@ -273,7 +276,9 @@ def test_archive_news_handles_missing_current_collisions_and_symlinks(tmp_path):
     assert nested.exists()
 
 
-def test_archive_news_refuses_symlinked_roots_and_cli_boundary_flags(tmp_path):
+def test_archive_news_refuses_symlinked_roots_and_cli_boundary_flags(tmp_path, monkeypatch):
+    # news/ is at her home (#702 S1b); here that home is tmp_path.
+    monkeypatch.setenv("LOOM_WORKSPACE", str(tmp_path))
     skill_dir = _install_tracked_news_skill(tmp_path)
     script = skill_dir / "scripts" / "archive_news.py"
 

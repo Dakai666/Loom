@@ -27,6 +27,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from loom.core.agent_workspace import workspace_path
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_WEAVE_PATH = Path("autonomy/circadian/daily_weave.md")
@@ -134,7 +136,7 @@ def load_weave_for_revision(
     it deletes every other copy (issue #583). Fence-aware H2 boundary
     detection (same lesson as PR3 review).
     """
-    p = path or DEFAULT_WEAVE_PATH
+    p = path or workspace_path(DEFAULT_WEAVE_PATH)
     if not p.exists():
         return None
     try:
@@ -184,7 +186,7 @@ def load_weave(path: Path | None = None) -> WeavePlan:
     chime composer treats empty-plan the same as missing-section so the
     chime body falls through to ``anchor.meaning`` alone.
     """
-    p = path or DEFAULT_WEAVE_PATH
+    p = path or workspace_path(DEFAULT_WEAVE_PATH)
     if not p.exists():
         logger.info(
             "[circadian] daily weave at %s not found — chimes use rhythm meaning only",

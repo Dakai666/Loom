@@ -36,7 +36,8 @@ import httpx
 
 from loom.core.harness.middleware import ToolCall, ToolResult, VerifierResult
 from loom.core.harness.permissions import ToolCapability, TrustLevel
-from loom.core.harness.paths import file_digest, resolve_workspace_path
+from loom.core.agent_workspace import resolve_skill_command, turn_base
+from loom.core.harness.paths import file_digest, resolve_turn_path, resolve_workspace_path
 from loom.core.harness.scope import ScopeRequirement, ScopeRequest, simple_argv
 from loom.core.infra.child_env import child_env
 from loom.core.timezone import user_zone
@@ -166,6 +167,7 @@ def _html_to_text(html: str) -> tuple[str, str]:
 
 # Shared with the read-before-write guard (#704 S6): both must name the same file.
 _resolve_workspace_path = resolve_workspace_path
+_resolve_turn_path = resolve_turn_path
 
 
 def _make_openai_image_scope_resolver(workspace: Path):
@@ -250,13 +252,15 @@ def _make_write_file_resolver(workspace: Path):
 
     def _resolve(call: ToolCall) -> ScopeRequest:
         raw = call.args.get("path", "")
+        base = turn_base(call.origin, workspace)
         p = Path(raw)
-        resolved = (workspace / p).resolve() if not p.is_absolute() else p.resolve()
-        # Produce a workspace-relative selector so it matches scope grants
-        # written as relative paths in loom.toml (e.g. "outputs/self_check").
-        # Fall back to the absolute parent only for paths outside the workspace.
+        resolved = (base / p).resolve() if not p.is_absolute() else p.resolve()
+        # Produce a selector relative to the turn's base (home for a life
+        # turn, #702 S1b) so it matches scope grants written as relative
+        # paths (e.g. "outputs/self_check", a skill's allows.write).
+        # Fall back to the absolute parent only for paths outside the base.
         try:
-            selector = str(resolved.parent.relative_to(_workspace_resolved))
+            selector = str(resolved.parent.relative_to(base.resolve()))
         except ValueError:
             selector = os.path.normpath(str(resolved.parent))
         return ScopeRequest(
@@ -353,6 +357,9 @@ def _make_run_bash_resolver(
 
         # Check for absolute paths outside workspace, also after "=" as in
         # `--outdir=/tmp/x` (#690 S7 review).
+        # The turn's base (home for a life turn, #702 S1b) is where the
+        # command runs; its own absolute paths are inside.
+        base = turn_base(call.origin, workspace).resolve()
         has_absolute = False
         for token in re.findall(
             r'(?:^|(?<=[\s=]))[/\\][^\s;|&>\'\"]*|[A-Za-z]:[/\\][^\s;|&>\'\"]*',
@@ -360,7 +367,7 @@ def _make_run_bash_resolver(
         ):
             try:
                 candidate = Path(token).resolve()
-                candidate.relative_to(workspace)
+                candidate.relative_to(base)
             except (ValueError, Exception):
                 has_absolute = True
                 break
@@ -460,7 +467,7 @@ def make_filesystem_tools(workspace: Path) -> list["ToolDefinition"]:
 
     async def _read_file(call: ToolCall) -> ToolResult:
         raw = call.args.get("path", "")
-        path = _resolve_workspace_path(raw, workspace)
+        path = _resolve_turn_path(raw, call.origin, workspace)
         try:
             content = path.read_text(encoding="utf-8")
             return ToolResult(call_id=call.id, tool_name=call.tool_name,
@@ -472,7 +479,7 @@ def make_filesystem_tools(workspace: Path) -> list["ToolDefinition"]:
     async def _write_file(call: ToolCall) -> ToolResult:
         raw = call.args.get("path", "")
         content = call.args.get("content", "")
-        path = _resolve_workspace_path(raw, workspace)
+        path = _resolve_turn_path(raw, call.origin, workspace)
         # #704 S6: read before write checked the target when the call
         # entered the pipeline; a confirm can take minutes, so check the
         # same expectation again here, where the bytes are written.
@@ -525,8 +532,8 @@ def make_filesystem_tools(workspace: Path) -> list["ToolDefinition"]:
         resolution masked by a pre-existing file.
         """
         resolved = result.metadata.get("_resolved_path", "")
-        path = Path(resolved) if resolved else _resolve_workspace_path(
-            call.args.get("path", ""), workspace
+        path = Path(resolved) if resolved else _resolve_turn_path(
+            call.args.get("path", ""), call.origin, workspace
         )
         expected = call.args.get("content", "")
         if not path.exists():
@@ -557,8 +564,8 @@ def make_filesystem_tools(workspace: Path) -> list["ToolDefinition"]:
     async def _write_file_rollback(call: ToolCall, result: ToolResult) -> ToolResult:
         """Restore original file content (or delete if newly created)."""
         resolved = result.metadata.get("_resolved_path", "")
-        path = Path(resolved) if resolved else _resolve_workspace_path(
-            call.args.get("path", ""), workspace
+        path = Path(resolved) if resolved else _resolve_turn_path(
+            call.args.get("path", ""), call.origin, workspace
         )
         original = result.metadata.get("_original_content")
         existed = result.metadata.get("_file_existed", True)
@@ -579,14 +586,15 @@ def make_filesystem_tools(workspace: Path) -> list["ToolDefinition"]:
 
     async def _list_dir(call: ToolCall) -> ToolResult:
         raw = call.args.get("path", "")
-        path = _resolve_workspace_path(raw or ".", workspace)
+        path = _resolve_turn_path(raw or ".", call.origin, workspace)
         try:
             entries = sorted(path.iterdir(), key=lambda p: (p.is_file(), p.name))
             lines = [
                 f"{'[dir] ' if e.is_dir() else '      '}{e.name}"
                 for e in entries
             ]
-            header = f"[workspace: {workspace}]\n" if path == workspace else ""
+            base = turn_base(call.origin, workspace).resolve()
+            header = f"[workspace: {base}]\n" if path == base else ""
             return ToolResult(call_id=call.id, tool_name=call.tool_name,
                               success=True, output=header + "\n".join(lines))
         except Exception as exc:
@@ -604,7 +612,7 @@ def make_filesystem_tools(workspace: Path) -> list["ToolDefinition"]:
         from loom.core.cognition import vision as _vision
 
         raw = call.args.get("path", "")
-        path = _resolve_workspace_path(raw, workspace)
+        path = _resolve_turn_path(raw, call.origin, workspace)
         try:
             vi = _vision.load_vision_input(path, origin="agent")
         except _vision.VisionInputError as exc:
@@ -1029,7 +1037,14 @@ def make_run_bash_tool(
             )
 
         timeout = call.args.get("timeout", 30)
-        cwd = str(workspace) if strict_sandbox else None
+        # #702 S1b: a life turn (chime, autonomy) runs at home; any other
+        # turn where Loom runs, or in the workspace under strict_sandbox.
+        base = turn_base(call.origin, workspace)
+        cwd = str(base) if (strict_sandbox or base != workspace) else None
+        # `skills/<name>/…` in the script position names the skill wherever
+        # it lives (home, checkout, ~/.loom/skills); the guard, the grant
+        # and the skill's checks judged that same name.
+        command = resolve_skill_command(command, Path(cwd) if cwd else Path.cwd())
         try:
             wrapped_command, sandbox_profile = _maybe_wrap(command, call)
         except PermissionError as exc:
@@ -4442,8 +4457,11 @@ def external_call_allowed(tool, call, workspace):
         cells = dict(zip(tool.executor.__code__.co_freevars, tool.executor.__closure__ or ()))
         target = cells["target_dir"].cell_contents
         # Reject even a safe-looking alternate journal destination.
-        lexical = Path(target).absolute()
-        if lexical != (workspace.absolute() / "autonomy/circadian/journal"):
+        # Her journal at home (#702 S1b). The home path is canonical, so
+        # the target must name it with no link anywhere past it.
+        from loom.autonomy.circadian.journal import DEFAULT_JOURNAL_DIR
+        from loom.core.agent_workspace import workspace_path
+        if os.path.realpath(Path(target).absolute()) != str(workspace_path(DEFAULT_JOURNAL_DIR)):
             return False
     elif tool.capabilities & ToolCapability.MUTATES:
         return False

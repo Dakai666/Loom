@@ -147,15 +147,24 @@ def trust_offer_for_write(workspace: Path, raw: str, content: str) -> TrustOffer
     (no symlink alias), sit at ``skills/<name>/<module>.py`` in the
     workspace next to a ``SKILL.md``, and still hold its trusted bytes, so
     the diff starts from what DK trusted before."""
+    from loom.core.agent_workspace import agent_workspace
+
     ws = workspace.resolve()
     literal = Path(os.path.normpath(Path(raw) if Path(raw).is_absolute() else ws / raw))
     if literal.resolve() != literal:
         return None
-    try:
-        rel = literal.relative_to(ws)
-    except ValueError:
+    # The session workspace or Loom Agent's home (#702 S1b), whichever
+    # holds the module.
+    for root in (ws, agent_workspace()):
+        try:
+            rel = literal.relative_to(root)
+        except ValueError:
+            continue
+        if len(rel.parts) == 3 and rel.parts[0] == "skills":
+            break
+    else:
         return None
-    if len(rel.parts) != 3 or rel.parts[0] != "skills" or rel.suffix != ".py":
+    if rel.suffix != ".py":
         return None
     if not (literal.parent / "SKILL.md").is_file() or not literal.is_file():
         return None

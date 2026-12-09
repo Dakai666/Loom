@@ -67,7 +67,7 @@ async def test_declared_open_tools_match_attended_behavior(tmp_path, ledger, mon
     assert env.confirm.await_count == 0
 
 
-async def test_skill_allows_are_positive_grants_without_ceiling(tmp_path, ledger, monkeypatch):
+async def test_skill_allows_are_positive_grants_without_ceiling(tmp_path, ledger, monkeypatch, home_is_ws):  # #702 S1b: env.ws is her home
     env = _env(tmp_path, ledger)
     monkeypatch.chdir(env.ws)
     (env.ws / "outputs").mkdir()

@@ -2,6 +2,9 @@
 from types import SimpleNamespace
 
 import pytest
+
+# #702 S1b: the workspace these tests build is Loom Agent's home.
+pytestmark = pytest.mark.usefixtures("home_is_ws")
 import yaml
 
 from loom.autonomy.circadian.rhythm import load_rhythm

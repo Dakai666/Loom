@@ -20,6 +20,9 @@ import asyncio
 
 import pytest
 
+# #702 S1b: no agent home here: this module tests the session workspace's boundary.
+pytestmark = pytest.mark.usefixtures("absent_home")
+
 from loom.core.harness.middleware import BlastRadiusMiddleware, ToolCall, ToolResult
 from loom.core.harness.permissions import ToolCapability, TrustLevel
 from loom.core.harness.registry import ToolDefinition

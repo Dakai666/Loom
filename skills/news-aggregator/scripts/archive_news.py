@@ -278,8 +278,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    # Workspace is fixed to the parent tree of skills/news-aggregator/scripts/archive_news.py.
-    workspace = Path(__file__).resolve().parents[3]
+    # news/ is Loom Agent's, at her home (#702 S1b): $LOOM_WORKSPACE, else
+    # ~/.loom/workspace, the same rule as loom.core.agent_workspace. Not
+    # this script's checkout, and never a path from the command line.
+    raw = os.environ.get("LOOM_WORKSPACE", "").strip()
+    workspace = (Path(raw).expanduser() if raw else Path.home() / ".loom" / "workspace").resolve()
     try:
         result = archive_old_news(workspace, keep_days=args.keep_days, dry_run=args.dry_run)
     except (ValueError, OSError) as exc:

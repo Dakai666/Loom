@@ -37,6 +37,8 @@ import tomllib
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
+
+from loom.core.agent_workspace import workspace_path
 from collections.abc import Callable
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -243,7 +245,7 @@ def proposal_path(date_str: str, base_dir: Path | None = None, *, stamp: str) ->
     so repeated revises on one day — even back-to-back within a second — keep
     separate audit trails (#583, PR #585 review). ``evening`` is the pre-#583
     name; dawn still reads it."""
-    return (base_dir or PROPOSALS_DIR) / f"{date_str}-{stamp}.toml"
+    return (base_dir or workspace_path(PROPOSALS_DIR)) / f"{date_str}-{stamp}.toml"
 
 
 def load_proposals_for_date(
@@ -416,8 +418,8 @@ def make_weave_revise_tool(
     so the timezone for the date stamp follows the engine config rather
     than wall-clock UTC.
     """
-    target_weave = weave_path or DEFAULT_WEAVE_PATH
-    target_proposals = proposals_dir or PROPOSALS_DIR
+    target_weave = weave_path or workspace_path(DEFAULT_WEAVE_PATH)
+    target_proposals = proposals_dir or workspace_path(PROPOSALS_DIR)
     resolve_phase = phase_resolver or (lambda: _last_fired_phase(timezone))
 
     async def _weave_revise(call: ToolCall) -> ToolResult:

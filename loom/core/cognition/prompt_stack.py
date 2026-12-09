@@ -64,6 +64,7 @@ class PromptStack:
         agent_path: str | Path | None = None,
         personality_path: str | Path | None = None,
         personalities_dir: str | Path | None = None,
+        home_personalities_dir: str | Path | None = None,
     ) -> None:
         self._soul_path = Path(soul_path) if soul_path else None
         self._agent_path = Path(agent_path) if agent_path else None
@@ -72,6 +73,12 @@ class PromptStack:
             Path(personalities_dir) if personalities_dir
             else _default_personalities_dir()
         )
+        # Loom Agent's own personalities at home (#702 S1b), searched first;
+        # the shipped presets stay in ``personalities_dir``.
+        self._personality_dirs: list[Path] = list(dict.fromkeys(
+            [Path(home_personalities_dir)] if home_personalities_dir else []))
+        if self._personalities_dir not in self._personality_dirs:
+            self._personality_dirs.append(self._personalities_dir)
         self._layers: list[PromptLayer] = []
 
     # ------------------------------------------------------------------
@@ -156,13 +163,15 @@ class PromptStack:
 
     def _personality_file_for(self, name: str) -> Path | None:
         """Return the matching personality file, ignoring filename case."""
-        candidate = self._personalities_dir / f"{name}.md"
-        if candidate.exists():
-            return candidate
+        for directory in self._personality_dirs:
+            candidate = directory / f"{name}.md"
+            if candidate.exists():
+                return candidate
         wanted = name.lower()
-        for path in self._personalities_dir.glob("*.md"):
-            if path.is_file() and path.stem.lower() == wanted:
-                return path
+        for directory in self._personality_dirs:
+            for path in directory.glob("*.md"):
+                if path.is_file() and path.stem.lower() == wanted:
+                    return path
         return None
 
     def switch_personality(self, name: str) -> bool:
@@ -201,11 +210,11 @@ class PromptStack:
 
     def available_personalities(self) -> list[str]:
         """List personality stem names available in the personalities directory."""
-        if not self._personalities_dir.exists():
-            return []
-        return sorted(
-            {p.stem.lower() for p in self._personalities_dir.glob("*.md") if p.is_file()}
-        )
+        return sorted({
+            p.stem.lower()
+            for directory in self._personality_dirs if directory.exists()
+            for p in directory.glob("*.md") if p.is_file()
+        })
 
     # ------------------------------------------------------------------
     # Factory
@@ -226,9 +235,12 @@ class PromptStack:
         Relative ``soul`` / ``agent`` resolve in *base_dir*, the agent
         workspace by default (#702 S1), never the launch cwd. Relative
         ``personality`` / ``personalities_dir`` resolve in
-        *personalities_base*, the Loom checkout by default: the shipped
-        presets live there, and so does the tarot personality a repo-local
-        skill rewrites (it moves with the local skills in a later slice).
+        *personalities_base*, the Loom checkout by default, where the
+        shipped presets live. With the default base, Loom Agent's own
+        personalities at home come first (#702 S1b): a relative
+        ``personality`` found under the agent workspace wins (the tarot
+        skill, now at home, rewrites ``<home>/personalities/``), and
+        ``<home>/personalities`` is searched before the presets.
         """
         from loom.core.agent_workspace import agent_workspace, repo_root
 
@@ -244,10 +256,19 @@ class PromptStack:
             p = Path(v)
             return p if p.is_absolute() else root / p
 
+        personality = _resolve(identity.get("personality"), root=pbase)
+        home_dir: Path | None = None
+        if personalities_base is None:
+            at_home = _resolve(identity.get("personality"), root=agent_workspace())
+            if at_home is not None and at_home.exists():
+                personality = at_home
+            home_dir = _resolve(identity.get("personalities_dir"), "personalities",
+                                root=agent_workspace())
         return cls(
             soul_path=_resolve(identity.get("soul"), "SOUL.md"),
             agent_path=_resolve(identity.get("agent")),
-            personality_path=_resolve(identity.get("personality"), root=pbase),
+            personality_path=personality,
             personalities_dir=_resolve(identity.get("personalities_dir"), "personalities",
                                        root=pbase),
+            home_personalities_dir=home_dir,
         )

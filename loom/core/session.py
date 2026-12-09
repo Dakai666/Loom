@@ -644,9 +644,14 @@ class LoomSession:
             "Use relative paths (e.g. `report.md`) which resolve to the workspace. "
             "NEVER write to `~`, `/tmp`, or paths outside the workspace unless "
             "explicitly instructed by the user.\n"
-            f"Your own files (SOUL.md, Agent.md, loom.toml, .env, _archive/, "
-            f"backups/) live in your agent workspace `{agent_workspace()}`, "
-            "not here: reach them by that absolute path."
+            f"Your home is your agent workspace `{agent_workspace()}`: your own "
+            "files (SOUL.md, Agent.md, loom.toml, _archive/, backups/), your "
+            "schedules and rhythm (autonomy/), journal, daily weave, news/, "
+            "outputs/, diary/, reading/ and your own skills. Your rhythm, room "
+            "and schedule turns run there: relative paths and run_bash resolve "
+            "at home. In other turns reach home by that absolute path. "
+            "In your home, shell needs no one's approval except for what guards "
+            "you (config, SOUL/Agent, skills, .env)."
         ))
 
         # Registry — run_bash + workspace-aware filesystem tools
@@ -1002,8 +1007,10 @@ class LoomSession:
         # #650 S2: configured document collections join recall
         # ([memory.documents] collections, workspace-relative).
         from loom.core.memory.documents import DocumentIndex, collections_from_config
+        # Her collections (journal, diary, reading, outputs) live at home
+        # (#702 S1b), whatever the session works on.
         documents = DocumentIndex(
-            semantic._db, self.workspace, collections_from_config(self._loom_config),
+            semantic._db, agent_workspace(), collections_from_config(self._loom_config),
         )
         search = MemorySearch(semantic, procedural, documents=documents)
         search._health = self._governor.health
@@ -2809,8 +2816,13 @@ class LoomSession:
         )
         from loom.core.harness.scope import ScopeGrant
 
-        expected = self.workspace / "skills" / skill_name
-        if skill_dir is None or Path(skill_dir).absolute() != expected.absolute():
+        from loom.core.agent_workspace import find_skill, turn_base
+
+        # The skill the roots resolve for this name (#702 S1b: her local
+        # skills live at home, shipped ones in the checkout).
+        expected = find_skill(skill_name)
+        if (skill_dir is None or expected is None
+                or Path(skill_dir).absolute() != expected.absolute()):
             return
         skill_source = f"{source}:skill:{skill_name}"
         if not checks_ready:
@@ -2820,7 +2832,8 @@ class LoomSession:
         if skill_source in self.perm.boundaries:
             return
         try:
-            fields = allows_permission_fields(read_skill_allows(skill_name, self.workspace), skill_source)
+            fields = allows_permission_fields(
+                read_skill_allows(skill_name, turn_base(origin, self.workspace)), skill_source)
         except SkillAllowsError as exc:
             logger.warning("Open slot skill %s gets no allows: %s", skill_name, exc)
             return
