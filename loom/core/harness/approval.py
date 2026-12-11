@@ -30,6 +30,11 @@ The permission mode (#704, ``mode.py``) adds two things here: in 自理 a post
 the operator's trusted intent names (``delegated_post``) goes to the model
 instead of being refused, and ``hard_boundary`` is the guardrail check that
 holds in every mode (YOLO runs whatever it does not stop).
+
+Also in 自理, with the operator present and a trusted intent, an ordinary
+public search (``public_search``, MCP included) is allowed by rule: no review,
+no daily-budget spend. Its refusals (no query, secret-looking query) and the
+hard boundary still come first; safe mode and unattended origins keep the review.
 """
 
 from __future__ import annotations
@@ -2545,9 +2550,18 @@ class ApprovalClassifier:
         # for one.
         if not context.current.intent.strip():
             return ApprovalDecision(False, "rule-refuse: no_trusted_intent")
-        if rule.outcome is RuleOutcome.ALLOW:
+        if rule.outcome is RuleOutcome.ALLOW or (
+                rule.reason == "public_search" and mode is PermissionMode.SELF and attended):
             # Every rule allow, reads included, meets the hard boundary
             # before it runs (#707 round 4).
+            #
+            # 自理: an ordinary public search with DK present needs no review.
+            # The refusals ahead of this point (no query, secret-looking
+            # query, scope ceiling, no trusted intent) and the hard boundary
+            # still apply; the model only ever saw the query string, so it
+            # was a weak gate against exfiltration and a noisy one against
+            # topic drift (a vague intent made it abstain). Unattended
+            # origins and safe mode keep the review.
             if hard := hard_boundary(call, request, verdict, self._perm, workspace):
                 return ApprovalDecision(False, f"hard: {hard}")
             return ApprovalDecision(True, f"rule-allow: {rule.reason}")

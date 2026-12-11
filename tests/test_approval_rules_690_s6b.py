@@ -24,6 +24,7 @@ import pytest
 pytestmark = pytest.mark.usefixtures("absent_home")
 
 from loom.core.harness.middleware import BlastRadiusMiddleware, ToolCall, ToolResult
+from loom.core.harness.mode import PermissionMode
 from loom.core.harness.permissions import ToolCapability, TrustLevel
 from loom.core.harness.registry import ToolDefinition
 from loom.core.harness.scope import ConfirmDecision
@@ -229,7 +230,10 @@ class TestOnlyNetworkReadsAreReviewed:
 
 class TestMcpSearch:
     async def test_mcp_public_search_is_reviewed_like_native_search(self, tmp_path, ledger):
+        # Safe mode keeps the review; 自理 with DK present allows it by rule
+        # (tests/test_attended_search_rule.py).
         env = _env(tmp_path, ledger, model=FakeModel('{"verdict":"accept"}'))
+        env.perm.mode = PermissionMode.SAFE
         ran: list[str] = []
 
         async def executor(call: ToolCall) -> ToolResult:

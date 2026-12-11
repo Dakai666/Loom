@@ -42,6 +42,7 @@ from loom.core.harness.approval import (
     classify_rules,
 )
 from loom.core.harness.middleware import BlastRadiusMiddleware, ToolCall, ToolResult
+from loom.core.harness.mode import PermissionMode
 from loom.core.harness.permissions import PermissionContext, ToolCapability, TrustLevel
 from loom.core.harness.registry import ToolDefinition, ToolRegistry
 from loom.core.harness.scope import ConfirmDecision, PermissionVerdict, ScopeGrant
@@ -344,6 +345,7 @@ class TestDenyWins:
     async def test_human_deny_is_untouched_when_model_abstains(self, tmp_path, ledger):
         env = Env(tmp_path, ledger, model=FakeModel('{"verdict":"abstain"}'),
                   confirm_result=ConfirmDecision.DENY)
+        env.perm.mode = PermissionMode.SAFE  # 自理 allows attended searches by rule
         r = await env.run("web_search", {"query": "台北 天氣"}, origin="discord")
         assert not r.success and env.ran == []
         assert r.error.startswith("USER ACTION: DENIED")
