@@ -32,7 +32,7 @@ client pool 在同一 event loop 共用連線；disconnect 與 teardown 由 sess
 
 | 值 | resolver / 判定 |
 |---|---|
-| `public_search` | network:connect 到 mcp:<server>；safe/self 經分類器，敏感查詢仍有 hard guard |
+| `public_search` | network:connect 到 mcp:<server>；safe 與無人值守經分類器；self 且 DK 在場時規則直接放行（需非空 trusted intent）；敏感查詢仍有 hard guard |
 | `media_read` | 同一 network scope；self 的 attended 日常讀取規則可處理，路徑／secret／routine ceiling 仍生效 |
 
 `_parse_tool_effects` 只接受有效 tool name 與這兩種 effect。

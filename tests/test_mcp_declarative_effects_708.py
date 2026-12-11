@@ -255,10 +255,9 @@ class TestDeclaredMcpEffectsEndToEnd:
         assert ui.capabilities == (ToolCapability.NETWORK | ToolCapability.READ_PROBE)
         assert wn.capabilities == ToolCapability.MUTATES
 
-    @pytest.mark.parametrize("mode", [PermissionMode.SAFE, PermissionMode.SELF])
-    async def test_declared_public_search_safe_and_self(self, tmp_path, ledger, mode) -> None:
+    async def test_declared_public_search_safe_is_reviewed(self, tmp_path, ledger) -> None:
         tools = await self._setup_minimax_coding()
-        env = _env(tmp_path, ledger, mode=mode, model=FakeModel('{"verdict":"accept"}'))
+        env = _env(tmp_path, ledger, mode=PermissionMode.SAFE, model=FakeModel('{"verdict":"accept"}'))
         _register_tool_defs(env, tools.values())
         ws = tools["minimax_coding__web_search"]
 
@@ -271,6 +270,22 @@ class TestDeclaredMcpEffectsEndToEnd:
         await _dispatch(env, ws, {"query": "my password hunter2 leaked?"}, origin="discord")
         assert env.confirm.await_count == 1
         assert len(env.model.requests) == 1
+
+    async def test_declared_public_search_self_attended_is_rule_allowed(self, tmp_path, ledger) -> None:
+        # 自理 with DK present: allowed by rule, no review (see
+        # tests/test_attended_search_rule.py); the secret query still asks.
+        tools = await self._setup_minimax_coding()
+        env = _env(tmp_path, ledger, mode=PermissionMode.SELF, model=FakeModel('{"verdict":"accept"}'))
+        _register_tool_defs(env, tools.values())
+        ws = tools["minimax_coding__web_search"]
+
+        r = await _dispatch(env, ws, {"query": "Nvidia CEO news November 2026"}, origin="discord")
+        assert r.success and env.confirm.await_count == 0
+        assert env.model.requests == []
+
+        await _dispatch(env, ws, {"query": "my password hunter2 leaked?"}, origin="discord")
+        assert env.confirm.await_count == 1
+        assert env.model.requests == []
 
     async def test_declared_public_search_yolo_and_hard_boundary(self, tmp_path, ledger) -> None:
         tools = await self._setup_minimax_coding()
