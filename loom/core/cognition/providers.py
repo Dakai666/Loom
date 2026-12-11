@@ -871,7 +871,7 @@ class _OpenAICompatibleBase(LLMProvider):
     ) -> AsyncIterator[tuple[str, LLMResponse | None]]:
         kwargs: dict[str, Any] = {
             "model": self._api_model(),
-            "messages": messages,
+            "messages": _to_openai_messages(messages),
             self.MAX_TOKENS_PARAM: max_tokens,
             "stream": True,
             "stream_options": {"include_usage": True},
@@ -886,7 +886,20 @@ class _OpenAICompatibleBase(LLMProvider):
         input_tokens = 0
         output_tokens = 0
 
-        stream = await self._async_client.chat.completions.create(**kwargs)
+        try:
+            stream = await self._async_client.chat.completions.create(**kwargs)
+        except Exception as exc:
+            # A model/gateway without vision rejects image_url blocks with a
+            # 400/422. Retry once with the images swapped for a text note so
+            # the turn degrades instead of failing.
+            if (
+                getattr(exc, "status_code", None) in (400, 422)
+                and "image_url" in repr(kwargs["messages"])
+            ):
+                kwargs["messages"] = _strip_images_for_text_only(kwargs["messages"])
+                stream = await self._async_client.chat.completions.create(**kwargs)
+            else:
+                raise
         try:
             async for chunk in stream:
                 if abort_signal is not None and abort_signal.is_set():
@@ -1343,6 +1356,105 @@ def _canonical_blocks_to_anthropic(content: list) -> list[dict]:
             # provider-specific extensions.
             anth_blocks.append(block)
     return anth_blocks
+
+
+def _canonical_blocks_to_openai(content: list) -> list[dict]:
+    """Convert canonical list content to OpenAI chat-completions blocks.
+
+    ``image`` blocks become ``image_url`` blocks (data URL for file/raw,
+    plain URL for url); a file gone since it was seen degrades to the shared
+    note rather than raising. Text and unknown blocks pass through.
+    """
+    out: list[dict] = []
+    for block in content:
+        btype = block.get("type") if isinstance(block, dict) else None
+        if btype != "image":
+            out.append(block)
+            continue
+        src = block.get("source", {}) or {}
+        try:
+            if src.get("kind") == "url":
+                vi = _vision.VisionInput(
+                    source=_vision.VisionSource(kind="url", ref=src.get("ref")),
+                    media_type=src.get("media_type", ""),
+                )
+            elif src.get("kind") == "raw":
+                raw = src.get("ref")
+                vi = _vision.VisionInput(
+                    source=_vision.VisionSource(kind="raw", ref=raw),
+                    media_type=src.get("media_type", ""),
+                    size_bytes=len(raw) if raw else 0,
+                    digest=src.get("digest", ""),
+                )
+            else:
+                vi = _vision.load_vision_input(src.get("ref"))
+            out.append(_vision.to_openai_image_block(vi))
+        except _vision.VisionInputError as exc:
+            out.append({"type": "text", "text": _vision.unavailable_image_note(exc)})
+    return out
+
+
+_TOOL_IMAGE_HEADER = {
+    "type": "text", "text": "[image(s) returned by the tool call(s) above]",
+}
+
+
+def _to_openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Convert canonical messages for OpenAI-compatible ``/chat/completions``.
+
+    Plain-text conversations are returned untouched (same list). Otherwise:
+
+    * ``user`` list content: ``image`` blocks -> ``image_url`` blocks.
+    * ``tool`` list content (e.g. ``see_image``): the chat ``tool`` role is
+      text-only, so the message keeps its text plus a pointer and the images
+      go in ONE ``user`` message placed right after the consecutive run of
+      tool messages (inserting earlier would break the assistant tool_calls
+      -> tool adjacency the API requires).
+    """
+    if not any(
+        m.get("role") in ("user", "tool") and isinstance(m.get("content"), list)
+        for m in messages
+    ):
+        return messages
+
+    result: list[dict[str, Any]] = []
+    pending: list[dict] = []
+    for msg in messages:
+        role = msg.get("role")
+        content = msg.get("content")
+        if role != "tool" and pending:
+            result.append({"role": "user", "content": [_TOOL_IMAGE_HEADER, *pending]})
+            pending = []
+        if role == "user" and isinstance(content, list):
+            result.append({**msg, "content": _canonical_blocks_to_openai(content)})
+        elif role == "tool" and isinstance(content, list):
+            blocks = _canonical_blocks_to_openai(content)
+            images = [b for b in blocks if b.get("type") == "image_url"]
+            text = "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+            if images:
+                text = (text + "\n" if text else "") + "[image attached in the next message]"
+                pending.extend(images)
+            result.append({**msg, "content": text})
+        else:
+            result.append(msg)
+    if pending:
+        result.append({"role": "user", "content": [_TOOL_IMAGE_HEADER, *pending]})
+    return result
+
+
+def _strip_images_for_text_only(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Replace every ``image_url`` block with a text note (no-vision fallback)."""
+    note = {"type": "text", "text": "[image omitted: this model does not accept images]"}
+    out: list[dict[str, Any]] = []
+    for m in messages:
+        c = m.get("content")
+        if isinstance(c, list):
+            m = {**m, "content": [
+                note if isinstance(b, dict) and b.get("type") == "image_url" else b
+                for b in c
+            ]}
+        out.append(m)
+    return out
 
 
 def _to_anthropic_messages(
