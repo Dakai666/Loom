@@ -67,8 +67,10 @@ def _no_network(monkeypatch):
 class FakeModel:
     """Stands in for the plan model. Records every request it receives."""
 
-    def __init__(self, reply: str | Exception | None = '{"verdict":"accept"}', delay: float = 0.0):
+    def __init__(self, reply: str | Exception | None = '{"verdict":"accept"}', delay: float = 0.0,
+                 stop_reason: str = "end_turn"):
         self.reply = reply
+        self.stop_reason = stop_reason
         self.delay = delay
         self.requests: list[list[dict]] = []
 
@@ -79,10 +81,13 @@ class FakeModel:
         if isinstance(self.reply, Exception):
             raise self.reply
 
+        stop_reason = self.stop_reason
+
         class _Resp:
             text = self.reply
             input_tokens = 100
             output_tokens = 5
+        _Resp.stop_reason = stop_reason
         return _Resp()
 
     def packet(self, i: int = -1) -> dict:
@@ -433,6 +438,47 @@ class TestModelLayer:
         assert _skipped(r, env)
         assert len(env.model.requests) == 1  # no repair, no retry
 
+    async def test_length_cutoff_is_recorded_as_truncated(self, tmp_path, ledger):
+        """Only reasoning fit in the budget: empty text + max_tokens is not 'invalid'."""
+        env = Env(tmp_path, ledger, model=FakeModel("", stop_reason="max_tokens"))
+        r = await env.run("web_search", {"query": "台北 今日 新聞"})
+        assert _skipped(r, env)  # same decision: anything but accept abstains
+        await asyncio.sleep(0.05)
+        rows = await ledger.execute_sql(
+            "SELECT payload FROM events WHERE event_type = 'approval_review'")
+        result = [p for p in (json.loads(x[0]) for x in rows) if p["phase"] == "result"]
+        assert result[0]["outcome"] == "truncated"
+        assert result[0]["stop_reason"] == "max_tokens"
+
+    async def test_empty_reply_without_cutoff_stays_invalid(self, tmp_path, ledger):
+        env = Env(tmp_path, ledger, model=FakeModel("", stop_reason="end_turn"))
+        await env.run("web_search", {"query": "台北 今日 新聞"})
+        await asyncio.sleep(0.05)
+        rows = await ledger.execute_sql(
+            "SELECT payload FROM events WHERE event_type = 'approval_review'")
+        result = [p for p in (json.loads(x[0]) for x in rows) if p["phase"] == "result"]
+        assert result[0]["outcome"] == "invalid"
+
+    @pytest.mark.parametrize("model,expected", [
+        ("opencode-go/deepseek-v4.1-flash", 2048), ("codex/luna", 128)])
+    async def test_review_output_budget_per_provider(self, monkeypatch, model, expected):
+        import loom.core.cognition.codex_responses_provider as codex_mod
+        import loom.core.cognition.providers as prov_mod
+        import loom.core.session_support as ss
+        from loom.core.harness.approval import _build_review_chat
+        seen: dict = {}
+
+        class _Fake:
+            def __init__(self, *a, **k): pass
+            async def chat(self, **kw):
+                seen.update(kw)
+                return object()
+        monkeypatch.setattr(prov_mod, "OpenCodeGoProvider", _Fake)
+        monkeypatch.setattr(codex_mod, "CodexResponsesProvider", _Fake)
+        monkeypatch.setattr(ss, "_load_env", lambda: {})
+        await _build_review_chat(model, {})([{"role": "user", "content": "x"}])
+        assert seen["max_tokens"] == expected
+
     async def test_timeout_abstains_after_one_attempt(self, tmp_path, ledger, monkeypatch):
         monkeypatch.setattr("loom.core.harness.approval.REVIEW_TIMEOUT_SECONDS", 0.05)
         env = Env(tmp_path, ledger, model=FakeModel(delay=1.0))
@@ -677,7 +723,7 @@ class TestReviewModelConfig:
         assert stubs[0].kwargs["api_key"] == "sk-test-opencode-fake"
         messages = [{"role": "user", "content": "x"}]
         await chat(messages)
-        assert stubs[0].seen == (messages, None, 128)
+        assert stubs[0].seen == (messages, None, 2048)  # thinking model: REVIEW_MAX_TOKENS_GO
 
     async def test_review_meta_records_the_configured_model(self, tmp_path, ledger, monkeypatch):
         import loom.core.config as config_mod

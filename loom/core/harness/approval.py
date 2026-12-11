@@ -92,6 +92,14 @@ REVIEW_MODEL_PREFIXES = ("codex/", "opencode-go/", "opencode/")
 
 REVIEW_EFFORT = "low"
 REVIEW_TIMEOUT_SECONDS = 5.0
+# Output budget per review. Codex runs at reasoning_effort="low" and its
+# 128-token reply never starved. OpenCode Go models (deepseek-v4.x-flash) think
+# before answering and reasoning_content is billed against max_tokens, so 128
+# was spent on thinking and ``content`` came back empty (14 of 15 reviews on
+# 2026-12-11). 2048 leaves room for a short chain of thought plus the
+# ~20-token verdict, and still caps a runaway reply.
+REVIEW_MAX_TOKENS = 128
+REVIEW_MAX_TOKENS_GO = 2048
 DAILY_REVIEW_LIMIT = 40
 # The reason a skip carries while the reviewer is cooling down after
 # repeated errors; the chime's skip notice says so (審查器不可用).
@@ -2347,7 +2355,9 @@ def _build_review_chat(model: str, cfg: dict) -> ChatFn:
             "[cognition] review_model must start with one of "
             + ", ".join(REVIEW_MODEL_PREFIXES)
         )
+    max_tokens = REVIEW_MAX_TOKENS
     if model.startswith(("opencode-go/", "opencode/")):
+        max_tokens = REVIEW_MAX_TOKENS_GO
         from loom.core.cognition.providers import OpenCodeGoProvider
         from loom.core.session_support import _load_env
 
@@ -2372,7 +2382,7 @@ def _build_review_chat(model: str, cfg: dict) -> ChatFn:
         )
 
     async def chat(messages: list[dict[str, Any]]) -> Any:
-        return await provider.chat(messages=messages, tools=None, max_tokens=128)
+        return await provider.chat(messages=messages, tools=None, max_tokens=max_tokens)
     return chat
 
 
@@ -2513,6 +2523,10 @@ class ApprovalClassifier:
             response = await asyncio.wait_for(self._chat(messages), REVIEW_TIMEOUT_SECONDS)
             verdict = parse_verdict(getattr(response, "text", None))
             outcome = verdict or "invalid"
+            if verdict is None and getattr(response, "stop_reason", None) == "max_tokens":
+                # Cut off at the output budget (typically only reasoning came
+                # back): say so, rather than looking like a malformed reply.
+                outcome = "truncated"
         except asyncio.TimeoutError:
             outcome = "timeout"
         except Exception as exc:
@@ -2531,6 +2545,7 @@ class ApprovalClassifier:
                 "latency_ms": int((time.monotonic() - started) * 1000),
                 "input_tokens": getattr(response, "input_tokens", None),
                 "output_tokens": getattr(response, "output_tokens", None),
+                "stop_reason": getattr(response, "stop_reason", None),
             })
         except Exception:
             _log.exception("approval review result emit failed; continuing")
