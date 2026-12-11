@@ -92,6 +92,19 @@ REVIEW_MODEL_PREFIXES = ("codex/", "opencode-go/", "opencode/")
 
 REVIEW_EFFORT = "low"
 REVIEW_TIMEOUT_SECONDS = 5.0
+# OpenCode Go reviewers think before answering (see REVIEW_MAX_TOKENS_GO). With
+# the 128-token cap a reply took ~2.4-3.4 s; with 2048 tokens of room a
+# web_search review hit the 5 s wall at 5002 ms (2026-12-11). 20 s is ~6x the old
+# reply time and covers a full thinking budget; a review that still has not
+# answered by then is stuck, and DK's confirm prompt is the better path.
+REVIEW_TIMEOUT_SECONDS_GO = 20.0
+
+
+def review_timeout_seconds(model: str) -> float:
+    """Per-review wall-clock budget for ``model`` (Go path vs Codex)."""
+    if model.startswith(("opencode-go/", "opencode/")):
+        return REVIEW_TIMEOUT_SECONDS_GO
+    return REVIEW_TIMEOUT_SECONDS
 # Output budget per review. Codex runs at reasoning_effort="low" and its
 # 128-token reply never starved. OpenCode Go models (deepseek-v4.x-flash) think
 # before answering and reasoning_content is billed against max_tokens, so 128
@@ -491,6 +504,51 @@ def parse_shell(command: str) -> list[Segment] | None:
     return [s for s in segments if s.words or s.redirects]
 
 
+def _loom_dir() -> Path:
+    """``~/.loom``, the directory Loom Agent's home sits in (#702 S1b): her
+    databases, backups and sign-in files live beside the workspace."""
+    return (Path.home() / ".loom").resolve()
+
+
+def _loom_dir_word(word: Word) -> Word:
+    """``~/.loom/...`` spelled with the tilde, as the literal path: the one
+    expansion a read may name (any other ``~`` still asks)."""
+    text = word.text
+    if (word.expands and not any(c in text for c in "{}[]")
+            and (text == "~/.loom" or text.startswith("~/.loom/"))):
+        return Word(str(Path.home() / text[2:]), word.glob, False)
+    return word
+
+
+def _loom_dir_refusal(raw: str, *, allow: tuple[str, ...] = (),
+                      names_only: bool = False) -> str | None:
+    """A read of *raw* under ``~/.loom`` and outside Loom Agent's home
+    (which the caller already cleared): a hidden or credential-named path
+    still refuses (``auth.json``, ``chatgpt-auth.json`` and its ``.lock``,
+    ``.env``); a listing of names (*names_only*) does not open them. Writes
+    never come through here."""
+    base = _loom_dir()
+    p = Path(raw)
+    if not p.is_absolute():
+        return "outside_workspace"
+    try:
+        rel = p.resolve().relative_to(base)
+        lexical = Path(os.path.normpath(p)).relative_to(Path(os.path.normpath(base)))
+    except ValueError:
+        return "outside_workspace"
+    if names_only:
+        return None
+    if any(part.startswith(".") for part in rel.parts + lexical.parts):
+        return "hidden_path"
+    for name in {str(rel), str(lexical)}:
+        name = name.lower()
+        for word in allow:
+            name = name.replace(word, "")
+        if _secret_like(name):
+            return "credential_path"
+    return None  # content is sniffed by the caller, as for any read
+
+
 def _word_refusal(word: Word, workspace: Path, *, allow: tuple[str, ...] = (),
                   names_only: bool = False) -> str | None:
     """Hard-rule check on a word bash may open as a file: the word itself
@@ -500,6 +558,7 @@ def _word_refusal(word: Word, workspace: Path, *, allow: tuple[str, ...] = (),
     of it; only the workspace boundary holds. A program that reads content
     may read a hidden project-config file (``_HIDDEN_READABLE``) whose name
     and content pass the credential checks (#690 S6c)."""
+    word = _loom_dir_word(word)
     if word.expands:
         return "path_expansion"
     targets = [word.text]
@@ -508,6 +567,8 @@ def _word_refusal(word: Word, workspace: Path, *, allow: tuple[str, ...] = (),
         targets += [str(root / m) for m in _glob.glob(word.text, root_dir=root)]
     for target in targets:
         refusal = _location_refusal(target, workspace, allow=allow, hidden_ok=True)
+        if refusal == "outside_workspace":
+            refusal = _loom_dir_refusal(target, allow=allow, names_only=names_only)
         if refusal and not (names_only and refusal in ("credential_path", "hidden_path")):
             return refusal
         if not names_only and _holds_secret(target, workspace):
@@ -2370,7 +2431,7 @@ def _build_review_chat(model: str, cfg: dict) -> ChatFn:
         go_cfg = (cfg.get("providers") or {}).get("opencode_go") or {}
         provider: Any = OpenCodeGoProvider(
             base_url=go_cfg.get("base_url", "") or "",
-            model=model, api_key=key, timeout=REVIEW_TIMEOUT_SECONDS,
+            model=model, api_key=key, timeout=review_timeout_seconds(model),
         )
     else:
         from loom.core.cognition.codex_responses_provider import CodexResponsesProvider
@@ -2520,7 +2581,8 @@ class ApprovalClassifier:
         started = time.monotonic()
         response: Any = None
         try:
-            response = await asyncio.wait_for(self._chat(messages), REVIEW_TIMEOUT_SECONDS)
+            response = await asyncio.wait_for(
+                self._chat(messages), review_timeout_seconds(self._model))
             verdict = parse_verdict(getattr(response, "text", None))
             outcome = verdict or "invalid"
             if verdict is None and getattr(response, "stop_reason", None) == "max_tokens":
