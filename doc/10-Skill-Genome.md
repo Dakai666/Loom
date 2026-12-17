@@ -56,8 +56,11 @@ allows:
 |---|---|
 | 首次載入、沒有紀錄 | 計算模組 SHA-256 並記錄 |
 | 紀錄與目前內容一致 | 允許解析 callable |
-| 內容變更、hash 不符 | 拋 SkillIntegrityError，不執行模組 |
-| 驗證紀錄 I/O 等錯誤 | warning 後 fail-open；現行程式不是所有錯誤都 fail-closed |
+| 內容變更、hash 不符 | 照常載入並掛上 checks；log warning，紀錄改成新 hash（舊值存 `backups/`），`load_skill` 交給 session 寫一筆 ledger `skill_file_changed`（#740） |
+| 驗證紀錄 I/O 等錯誤 | warning 後照常載入，不擋 |
+
+#740 之前 hash 不符會拋 `SkillIntegrityError`、整組 checks 掛不上（#700 的 pet chime 就是這樣斷的）。
+現在只留痕不擋：同一次變更只記一筆，之後的載入比對新 hash。
 
 紀錄 root 是 `skill_checks.py` 的 `_HASH_DIR`（由使用者 home 加上 `.loom/skill_hashes`），不是 repo 內設定。
 舊格式例如 `<skill>_checks.sha256` 只依技能目錄名；現行 `_record_path` 加入 resolved absolute module path 的 hash，

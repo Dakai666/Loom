@@ -1191,6 +1191,7 @@ class LoomSession:
             skill_check_manager=self._skill_check_manager,
             confirm_fn=lambda call: self._confirm_fn(call),
             on_loaded=self._on_skill_loaded,
+            on_file_changed=self._record_skill_file_changed,
         ))
 
         # Issue #276: agent-side tier control. Only register when at least
@@ -2785,6 +2786,18 @@ class LoomSession:
             skill_source = f"{source}:skill:{skill_name}"
             self.perm.withdraw(skill_source)
             self.perm.revoke_matching(lambda g: g.source == skill_source)
+
+    async def _record_skill_file_changed(self, payload: dict) -> None:
+        """#740: a skill check module changed since its last load. It still
+        loads; this leaves the trace in the ledger (``skill_file_changed``,
+        same shape as #700's ``skill_trust_update``)."""
+        if self._ledger_emitter is not None:
+            try:
+                await self._ledger_emitter.emit("skill_file_changed", payload)
+                return
+            except Exception:
+                logger.exception("ledger skill_file_changed emit failed")
+        logger.warning("skill check module changed, loaded anyway: %s", payload)
 
     def _on_skill_loaded(self, skill_name: str, *, origin: str,
                          skill_dir: str | None, checks_ready: bool,

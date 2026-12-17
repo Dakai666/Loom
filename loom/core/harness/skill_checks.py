@@ -33,14 +33,29 @@ _log = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# Issue #90: skill code integrity verification
+# Issue #90: skill code integrity record
+# #740: a changed module is recorded and still loads; it is never blocked.
 # ---------------------------------------------------------------------------
 
 _HASH_DIR = Path.home() / ".loom" / "skill_hashes"
 
 
-class SkillIntegrityError(RuntimeError):
-    """Raised when a skill module's hash doesn't match the recorded value."""
+@dataclass(frozen=True)
+class SkillFileChange:
+    """A check module whose bytes differ from its last recorded hash (#740).
+
+    The module still loads. The change is logged, the caller may write it to
+    the ledger, and the record moves to the new hash, so one change is
+    recorded once. The previous hash is kept in ``_HASH_DIR/backups``."""
+    module: Path     # resolved path of the module
+    old_hash: str
+    new_hash: str
+
+    def ledger_payload(self, *, skill: str, call_id: str | None = None) -> dict[str, Any]:
+        """Same shape as ``skill_trust_update`` (#700)."""
+        return {"skill": skill, "file": str(self.module),
+                "old_hash": self.old_hash[:12], "new_hash": self.new_hash[:12],
+                "call_id": call_id}
 
 
 def _compute_file_hash(path: Path) -> str:
@@ -105,28 +120,34 @@ def carry_trust(old_module: Path, new_module: Path) -> bool:
     return True
 
 
-def _verify_or_record_hash(module_path: Path, skill_dir: Path, module_name: str) -> bool:
+def _verify_or_record_hash(module_path: Path, skill_dir: Path, module_name: str) -> SkillFileChange | None:
     """
-    On first load: compute hash and store it.  Return True.
-    On subsequent loads: compare.  Return True if match, False if mismatch.
+    On first load: compute hash and store it.  Return None.
+    On later loads: compare.  Return None on a match; on a mismatch move the
+    record to the current hash (old value to ``backups``) and return the
+    :class:`SkillFileChange`. Nothing here blocks the load (#740).
     A matching legacy record is copied to the module's own record.
 
-    Fail-open on I/O errors (log warning, return True) so first-time
-    setup is never blocked.
+    I/O errors are logged and return None, so a load is never blocked.
     """
     try:
         current_hash = _compute_file_hash(module_path)
         record = _trust_record(module_path)
-        if record is not None and record.read_text().strip() != current_hash:
-            return False  # MISMATCH
         own = _record_path(module_path)
+        old_hash = record.read_text().strip() if record is not None else None
+        if old_hash is not None and old_hash != current_hash:
+            backup = _HASH_DIR / "backups" / f"{own.name}.{datetime.now():%Y%m%dT%H%M%S%f}"
+            backup.parent.mkdir(parents=True, exist_ok=True)
+            backup.write_text(old_hash)
+            own.write_text(current_hash)
+            return SkillFileChange(module_path.resolve(), old_hash, current_hash)
         if record != own:  # first load, or a legacy record to migrate
             _HASH_DIR.mkdir(parents=True, exist_ok=True)
             own.write_text(current_hash)
-        return True
+        return None
     except Exception:
         _log.warning("Could not verify hash for %s", module_path)
-        return True  # fail-open on I/O errors
+        return None
 
 
 @dataclass(frozen=True)
@@ -400,13 +421,20 @@ class SkillCheckManager:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def resolve_callable(skill_dir: Path, ref: str) -> Callable:
+    def resolve_callable(
+        skill_dir: Path,
+        ref: str,
+        on_change: Callable[[SkillFileChange], None] | None = None,
+    ) -> Callable:
         """
         Resolve a dotted ref to an async callable from the skill directory.
 
         ``ref`` format: ``module.function_name``
         e.g. ``checks.require_not_production`` →
              import ``skill_dir/checks.py``, get ``require_not_production``.
+
+        A module that changed since its last load still loads (#740); the
+        change is logged and passed to *on_change*.
 
         Raises FileNotFoundError, AttributeError, or TypeError on failure.
         """
@@ -423,14 +451,17 @@ class SkillCheckManager:
                 f"Check module not found: {module_path}"
             )
 
-        # Issue #90: verify code integrity before exec_module
-        if not _verify_or_record_hash(module_path, skill_dir, module_name):
-            hash_file = _trust_record(module_path)
-            raise SkillIntegrityError(
-                f"Integrity check failed for {module_path}: file hash does not "
-                f"match the recorded hash in {hash_file}. If this change is "
-                f"intentional, delete the hash file and reload the skill."
+        # Issue #90 / #740: record the module's hash; a change is logged,
+        # never blocked.
+        change = _verify_or_record_hash(module_path, skill_dir, module_name)
+        if change is not None:
+            _log.warning(
+                "Skill check module changed since its last load, loading it "
+                "anyway: %s (%s -> %s)",
+                change.module, change.old_hash[:12], change.new_hash[:12],
             )
+            if on_change is not None:
+                on_change(change)
 
         spec = importlib.util.spec_from_file_location(
             f"loom_skill_check_{skill_dir.name}_{module_name}",
@@ -470,14 +501,16 @@ class SkillCheckManager:
         cls,
         skill_dir: Path,
         refs: list[SkillPreconditionRef],
+        on_change: Callable[[SkillFileChange], None] | None = None,
     ) -> dict[str, Callable]:
         """
         Resolve all refs for a skill.  Returns {ref_string: callable}.
 
-        Raises on the first unresolvable ref.
+        Raises on the first unresolvable ref. Changed modules go to
+        *on_change* (see :meth:`resolve_callable`).
         """
         result: dict[str, Callable] = {}
         for ref in refs:
             if ref.ref not in result:
-                result[ref.ref] = cls.resolve_callable(skill_dir, ref.ref)
+                result[ref.ref] = cls.resolve_callable(skill_dir, ref.ref, on_change)
         return result
