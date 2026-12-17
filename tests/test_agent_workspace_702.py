@@ -17,10 +17,22 @@ import loom.core.agent_workspace as aw
 from loom.core.harness import skill_checks
 from loom.core.harness.paths import resolve_workspace_path
 from loom.core.harness.skill_checks import (
-    SkillCheckManager, SkillIntegrityError, carry_trust,
+    SkillCheckManager, carry_trust,
 )
 
 CHECKS = "def guard(call):\n    return True\n"
+
+
+def _sha(text: str) -> str:
+    import hashlib
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _changes(skill_dir: Path) -> list:
+    """Load the skill's check (it never blocks, #740); return logged changes."""
+    changes: list = []
+    assert callable(SkillCheckManager.resolve_callable(skill_dir, "checks.guard", changes.append))
+    return changes
 
 
 def _skill(root: Path, name: str, desc: str, checks: str | None = None) -> Path:
@@ -155,11 +167,10 @@ def test_trust_survives_workspace_relocation(world, tmp_path, monkeypatch):
     ws.rename(moved)
     monkeypatch.setenv("LOOM_WORKSPACE", str(moved))
     nd = moved / "skills" / "pet"
+    assert _changes(nd) == []  # still trusted where it now lives
     (nd / "checks.py").write_text(CHECKS + "# tampered\n", encoding="utf-8")
-    with pytest.raises(SkillIntegrityError):  # the old record still applies
-        SkillCheckManager.resolve_callable(nd, "checks.guard")
-    (nd / "checks.py").write_text(CHECKS, encoding="utf-8")
-    assert callable(SkillCheckManager.resolve_callable(nd, "checks.guard"))
+    [change] = _changes(nd)  # the old record still applies: logged, not blocked
+    assert change.old_hash == _sha(CHECKS)
 
 
 def test_absolute_path_record_from_before_702_migrates(world):
@@ -170,11 +181,10 @@ def test_absolute_path_record_from_before_702_migrates(world):
     old.parent.mkdir(parents=True)
     old.write_text(skill_checks._compute_file_hash(module))
     module.write_text(CHECKS + "# changed\n", encoding="utf-8")
-    with pytest.raises(SkillIntegrityError):  # the #700-era record is honoured
-        SkillCheckManager.resolve_callable(d, "checks.guard")
-    module.write_text(CHECKS, encoding="utf-8")
-    SkillCheckManager.resolve_callable(d, "checks.guard")
-    assert skill_checks._record_path(module).is_file()  # copied to the new key
+    [change] = _changes(d)  # the #700-era record is honoured
+    assert change.old_hash == _sha(CHECKS)
+    assert skill_checks._record_path(module).is_file()  # written at the new key
+    assert _changes(d) == []
 
 
 def test_same_name_in_other_root_keeps_own_record(world):
@@ -196,11 +206,10 @@ def test_carry_trust_across_roots(world):
     assert not skill_checks._record_path(dst / "checks.py").is_file()
     assert carry_trust(src / "checks.py", dst / "checks.py") is True
     assert carry_trust(repo / "skills/none/checks.py", dst / "x.py") is False
+    assert _changes(dst) == []  # the carried record matches
     (dst / "checks.py").write_text(CHECKS + "# tampered\n", encoding="utf-8")
-    with pytest.raises(SkillIntegrityError):
-        SkillCheckManager.resolve_callable(dst, "checks.guard")
-    (dst / "checks.py").write_text(CHECKS, encoding="utf-8")
-    assert callable(SkillCheckManager.resolve_callable(dst, "checks.guard"))
+    [change] = _changes(dst)
+    assert change.old_hash == _sha(CHECKS)
 
 
 # ---------------------------------------------------------------------------

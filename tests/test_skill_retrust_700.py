@@ -1,14 +1,15 @@
 """
 Contract: a skill check module DK reviewed and approved is trusted (#700).
 
-``skill_checks`` records a SHA-256 per check module and blocks ``load_skill``
-when the file changes. When Loom Agent rewrites ``skills/<name>/<module>.py``
+``skill_checks`` records a SHA-256 per check module; a change still loads
+and is logged (#740). When Loom Agent rewrites ``skills/<name>/<module>.py``
 with ``write_file``, the confirm shows DK the unified diff against the trusted
 version. If DK allows this one call after seeing it, the new bytes become the
 trusted ones. Nothing else moves the trust record: a confirm that did not show
 the diff, a lease or auto decision, a model accept, an unattended or bridged
 call, bytes that differ from what DK saw, a symlink alias, a same-name copy
-outside ``skills/``, or an edit outside the harness.
+outside ``skills/``, or an edit outside the harness: those show up as a
+logged change on the next load instead (#740).
 
 These tests drive ``BlastRadiusMiddleware`` with the real ``write_file`` tool,
 a real ledger in tmp_path and the real integrity check (``_HASH_DIR`` is
@@ -32,7 +33,7 @@ from loom.core.harness.middleware import BlastRadiusMiddleware, ToolCall, ToolRe
 from loom.core.harness.permissions import PermissionContext, TrustLevel
 from loom.core.harness.registry import ToolRegistry
 from loom.core.harness.scope import ConfirmDecision
-from loom.core.harness.skill_checks import SkillCheckManager, SkillIntegrityError
+from loom.core.harness.skill_checks import SkillCheckManager
 from loom.core.ledger import LedgerEmitter, LedgerStore
 from loom.core.ledger.correlation import turn_scope
 from loom.platform.cli.tools import make_filesystem_tools
@@ -127,6 +128,14 @@ class Env:
     def load(self, skill_dir: Path | None = None):
         return SkillCheckManager.resolve_callable(skill_dir or self.skill_dir, "checks.guard")
 
+    def load_changes(self, skill_dir: Path | None = None) -> list:
+        """Load (it never blocks, #740) and return the changes it logged."""
+        changes: list = []
+        fn = SkillCheckManager.resolve_callable(
+            skill_dir or self.skill_dir, "checks.guard", changes.append)
+        assert callable(fn)
+        return changes
+
     def trusted(self) -> str:
         return skill_checks._trust_record(self.skill_dir / "checks.py").read_text().strip()
 
@@ -139,9 +148,10 @@ class Env:
 
 async def _assert_not_trusted(env: Env) -> None:
     assert env.trusted() == _sha(OLD)
-    with pytest.raises(SkillIntegrityError):
-        env.load()
     assert await env.trust_events() == []
+    # Not trusted by approval: the next load logs it as a change from OLD.
+    [change] = env.load_changes()
+    assert change.old_hash == _sha(OLD)
 
 
 # ---------------------------------------------------------------------------
@@ -216,8 +226,8 @@ async def test_same_name_backup_outside_skills_does_not_move_the_real_record(tmp
     assert env.confirm.seen == [None]
     assert env.trusted() == _sha(OLD)
     assert callable(env.load())
-    with pytest.raises(SkillIntegrityError):
-        env.load(backup)  # its own record is untouched too
+    [change] = env.load_changes(backup)  # its own record is untouched too
+    assert change.old_hash == _sha(OLD)
     assert await env.trust_events() == []
 
 
@@ -240,13 +250,16 @@ def test_legacy_record_still_loads_and_migrates(tmp_path):
     assert skill_checks._trust_record(d / "checks.py").read_text().strip() == _sha(OLD)
 
 
-def test_legacy_record_mismatch_still_blocks(tmp_path):
+def test_legacy_record_mismatch_is_logged_and_loads(tmp_path):
     d = _make_skill(tmp_path / "ws" / "skills", content=NEW)
     legacy = skill_checks._HASH_DIR / "pet-cat_checks.sha256"
     legacy.parent.mkdir(parents=True)
     legacy.write_text(_sha(OLD))
-    with pytest.raises(SkillIntegrityError):
-        SkillCheckManager.resolve_callable(d, "checks.guard")
+    changes: list = []
+    assert callable(SkillCheckManager.resolve_callable(d, "checks.guard", changes.append))
+    [change] = changes
+    assert (change.old_hash, change.new_hash) == (_sha(OLD), _sha(NEW))
+    assert skill_checks._trust_record(d / "checks.py").read_text().strip() == _sha(NEW)
 
 
 # ---------------------------------------------------------------------------
@@ -289,13 +302,15 @@ async def test_bytes_that_differ_from_the_approved_write_are_not_trusted(tmp_pat
     await _assert_not_trusted(env)
 
 
-async def test_out_of_band_edit_still_blocks(tmp_path, ledger):
+async def test_out_of_band_edit_is_logged_not_blocked(tmp_path, ledger):
     env = Env(tmp_path, ledger)
     await env.write()
-    (env.skill_dir / "checks.py").write_text(NEW + "# edited outside Loom\n")
-    with pytest.raises(SkillIntegrityError):
-        env.load()
-    assert env.trusted() == _sha(NEW)
+    edited = NEW + "# edited outside Loom\n"
+    (env.skill_dir / "checks.py").write_text(edited)
+    [change] = env.load_changes()
+    assert (change.old_hash, change.new_hash) == (_sha(NEW), _sha(edited))
+    assert env.trusted() == _sha(edited)
+    assert env.load_changes() == []  # one change, logged once
 
 
 async def test_untrusted_file_on_disk_gets_no_offer(tmp_path, ledger):

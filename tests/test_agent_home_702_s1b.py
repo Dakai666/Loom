@@ -22,7 +22,7 @@ import loom.core.agent_workspace as aw
 from loom.core.harness import skill_checks
 from loom.core.harness.middleware import ToolCall
 from loom.core.harness.permissions import ToolCapability, TrustLevel
-from loom.core.harness.skill_checks import SkillCheckManager, SkillIntegrityError
+from loom.core.harness.skill_checks import SkillCheckManager
 from tests.test_approval_classifier_690_s6 import Env, _no_network, _skipped, ledger  # noqa: F401
 
 CHECKS = "def guard(call):\n    return True\n"
@@ -493,10 +493,11 @@ def test_every_moved_skill_keeps_its_trust(checkout):
     assert callable(SkillCheckManager.resolve_callable(moved, "checks.guard"))
     assert skill_checks._trust_record(moved / "checks.py") == skill_checks._record_path(
         moved / "checks.py")
-    # ...and a change after the move is still caught.
+    # ...and a change after the move is still noticed (logged, #740).
     (moved / "checks.py").write_text(CHECKS + "# tampered\n")
-    with pytest.raises(SkillIntegrityError):
-        SkillCheckManager.resolve_callable(moved, "checks.guard")
+    changes: list = []
+    assert callable(SkillCheckManager.resolve_callable(moved, "checks.guard", changes.append))
+    assert len(changes) == 1
 
 
 def test_migrate_refuses_while_loom_runs(checkout, monkeypatch):

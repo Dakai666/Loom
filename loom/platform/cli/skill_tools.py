@@ -23,7 +23,7 @@ from loom.core.harness.registry import ToolDefinition
 _log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
 
     from loom.core.harness.skill_checks import SkillCheckManager
     from loom.core.ledger import LedgerStore
@@ -136,6 +136,7 @@ def make_load_skill_tool(
     skill_check_manager: "SkillCheckManager | None" = None,
     confirm_fn: "Callable | None" = None,
     on_loaded: "Callable[..., None] | None" = None,
+    on_file_changed: "Callable[[dict], Awaitable[None]] | None" = None,
 ) -> ToolDefinition:
     """
     Create a SAFE ``load_skill`` tool that loads full skill instructions.
@@ -145,6 +146,9 @@ def make_load_skill_tool(
     - Lists bundled resources (scripts/, references/, assets/)
     - Deduplicates: returns a short note on second activation in same session
     - Issue #64 Phase B: mounts skill-declared precondition checks
+    - Issue #740: a check module that changed since its last load still
+      mounts; ``on_file_changed`` gets one ``skill_file_changed`` payload
+      per changed module (the session writes it to the ledger)
     """
     from loom.core.memory.procedural import ProceduralMemory  # type: ignore[attr-defined]
 
@@ -248,10 +252,19 @@ def make_load_skill_tool(
         # Issue #64 Phase B: mount skill-declared precondition checks.
         # Approval reads/writes go through the semantic store (#451 phase B).
         mounted_before = set(skill_check_manager.mounted_skills()) if skill_check_manager else set()
+        file_changes: list = []
         checks_summary, checks_ready = await _mount_skill_checks(
             name, skill, skill_dir, skill_check_manager, semantic,
             keep_existing=keep_existing, origin=call.origin,
+            file_changes=file_changes,
         )
+        changed_payloads = [c.ledger_payload(skill=name, call_id=call.id) for c in file_changes]
+        if on_file_changed is not None:
+            for payload in changed_payloads:
+                try:
+                    await on_file_changed(payload)
+                except Exception:
+                    _log.exception("recording skill file change failed")
         if checks_summary:
             lines.append("")
             lines.append("<mounted_precondition_checks>")
@@ -284,6 +297,8 @@ def make_load_skill_tool(
 
         metadata: dict = {"skill_name": name, "skill_confidence": skill.confidence,
                           "skill_checks_ready": checks_ready}
+        if changed_payloads:
+            metadata["skill_files_changed"] = changed_payloads
         return ToolResult(
             call_id=call.id, tool_name=call.tool_name,
             success=True, output=output,
@@ -298,6 +313,7 @@ def make_load_skill_tool(
         sem: "SemanticMemory | None",
         keep_existing: bool = False,
         origin: str = "interactive",
+        file_changes: list | None = None,
     ) -> tuple[list[str], bool]:
         """Return descriptions and whether every declared check was mounted."""
         if manager is None:
@@ -388,7 +404,10 @@ def make_load_skill_tool(
 
         skill_dir_path = Path(skill_dir_str)
         try:
-            callables = SkillCheckManager.resolve_all(skill_dir_path, refs)
+            callables = SkillCheckManager.resolve_all(
+                skill_dir_path, refs,
+                on_change=file_changes.append if file_changes is not None else None,
+            )
         except (FileNotFoundError, AttributeError, ImportError, ValueError) as exc:
             _log.warning("Failed to resolve checks for skill %r: %s", name, exc)
             return [], False
