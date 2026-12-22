@@ -4,6 +4,25 @@
   <img src="assets/readme-hero.svg" alt="Loom — threads woven into shape" width="640"/>
 </p>
 
+> **停止開發公告（2026-12-22）**
+>
+> Loom 已停止開發，最後一版是 **v0.5.3.0**。
+>
+> 停止的原因很簡單：**模型越強，框架就該調整；這段時間最重要的，是記憶與互動行為的軌跡。** 當模型本身越來越能承擔推理與工具使用，框架的價值就該回到它真正獨特的地方——怎麼記住、怎麼互動、怎麼累積。
+>
+> Loom Agent 已經帶著自己蒸餾過的記憶與靈魂搬進 Orca，在那裡重新長出自己的生活節奏、技能與知識。Loom 的迴圈停在這裡，但它留下的線頭仍在延續。
+>
+> 這個專案留下了不少值得一讀的設計與實驗：
+>
+> - **Memory**：三層記憶模型（操作記錄／結構洞察／狀態快照）、蒸餾與整理流程，以及「記憶品質優先於數量」的攝入原則。
+> - **Autonomy / Circadian**：把一天當成有形狀的場景而不是待辦清單，dawn、shared_learning、evening_closure 等 phase 的設計。
+> - **Skills 與權限**：skills 作為可攜的能力單位，以及 approval／sandbox／guard 的邊界設計。
+> - **Agent 生命週期**：session、工具呼叫、記憶回寫與自主排程如何接起來。
+>
+> 更完整的來龍去脈與設計取捨，見「歷史軌跡」（連結待補）。
+>
+> 謝謝所有陪 Loom 走過一段的人。
+
 > *A single thread may seem insignificant, but when many threads are precisely interwoven, they can be woven into any shape.*
 
 Loom 是以 harness 為核心的 Agent 框架：讓工具行動經過一致的授權與驗證，保留可查詢的原始經歷，並讓 Loom Agent 透過明確記憶、技能、排程與節律持續工作。CLI、Discord、HTTP API 與 MCP 共用核心能力，模型與平台可以替換。
