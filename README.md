@@ -143,7 +143,7 @@ loom chat --resume
 | **v0.5.2.0** | 2026-11-27 | 授權模式收斂、技能 allows 與 MCP 效果宣告化 |
 
 套件版本以 [pyproject.toml](pyproject.toml) 為準。
-重要架構變化及 PR 對照見 [精簡開發歷程](docs/DEVELOPMENT-HISTORY.md)；
+重要架構變化及 PR 對照見 [歷史軌跡](HISTORY.md)；
 完整發布紀錄見 [GitHub Releases](https://github.com/Dakai666/Loom/releases)。
 
 ## License

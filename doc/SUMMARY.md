@@ -33,4 +33,4 @@
 | [60-新聞工作流.md](60-新聞工作流.md) | 新聞工作流 |
 | [61-Agent-工作區.md](61-Agent-工作區.md) | Agent 工作區與搬家 |
 
-[本索引](SUMMARY.md) · [精簡開發歷程](../docs/DEVELOPMENT-HISTORY.md)
+[本索引](SUMMARY.md) · [歷史軌跡](../HISTORY.md)

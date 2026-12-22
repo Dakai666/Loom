@@ -225,6 +225,8 @@ CLI 在 4 月底翻新過一次（[#236](https://github.com/Dakai666/Loom/issues
 
 **來源。** 事件與日期來自 git 紀錄、release notes、合併的 PR 與 issue。回合數、模型、授權統計來自 Loom Agent 本機的 ledger，記憶數字來自她的記憶庫與當時 issue 裡的普查；兩者都是唯讀查詢，截至 2026-12-21，日誌只摘錄與主題有關的句子。Ledger 從 5 月 8 日才開始，因此 4 月沒有對應統計。初始 commit 已包含前三個階段，更早的過程不在 git 裡。
 
+**工程面的 PR 對照表。** 本文只寫記憶、互動與模型。srt 隔離、排程表獨立、MCP 效果宣告、Plugin／Adapter 退役、新聞工作流等變化，原本列在 `docs/DEVELOPMENT-HISTORY.md`；該檔已移出 repo，可用 `git show a04b0f0:docs/DEVELOPMENT-HISTORY.md` 讀到。
+
 **舊設計文件。** 規格與討論稿在 2026-11-29 的文件整理（[#724](https://github.com/Dakai666/Loom/issues/724)）移出 repo，git 裡仍讀得到：
 
 ```
